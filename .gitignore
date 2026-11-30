@@ -1,0 +1,14 @@
+node_modules
+.nuxt
+.output
+.data
+.nitro
+.cache
+dist
+data/
+*.log
+.env
+.env.*
+!.env.example
+coverage
+data-demo/

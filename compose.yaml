@@ -1,0 +1,17 @@
+services:
+  mailstore:
+    build: .
+    image: mailstore:latest
+    restart: unless-stopped
+    ports:
+      # Bound to localhost; put a TLS reverse proxy (or Tailscale) in front for remote access
+      - "127.0.0.1:3000:3000"
+    env_file: .env
+    environment:
+      TZ: Europe/Amsterdam
+    volumes:
+      # Database + compressed original messages. Back up this volume.
+      - mailstore-data:/data
+
+volumes:
+  mailstore-data:

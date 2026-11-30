@@ -1,0 +1,7 @@
+allowBuilds:
+  better-sqlite3: true
+  esbuild: true
+  '@parcel/watcher': true
+  '@tailwindcss/oxide': true
+  unrs-resolver: true
+  vue-demi: true
