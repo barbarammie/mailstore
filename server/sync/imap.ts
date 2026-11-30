@@ -33,10 +33,19 @@ export interface ImapMessageMeta {
 
 /** The IMAP operations the importer needs; implemented with imapflow, faked in tests. */
 export interface ImapSource {
+  /** Logs in; throws ImapAuthError when the credentials are rejected */
+  connect?(): Promise<void>
   folders(): Promise<{ path: string, kind: ImapFolderKind }[]>
   list(path: string): Promise<ImapMessageMeta[]>
   fetchRaw(path: string, uids: number[], onMessage: (meta: ImapMessageMeta, raw: Buffer) => Promise<void>): Promise<void>
   close(): Promise<void>
+}
+
+/** Gmail refused the login: wrong, revoked or deleted app password */
+export class ImapAuthError extends Error {
+  constructor(options?: ErrorOptions) {
+    super('Gmail rejected the login. Check that you used an app password (not your normal password) for this account.', options)
+  }
 }
 
 /** Gmail's IMAP message/thread id (decimal) to the API's id (hexadecimal) */
@@ -166,7 +175,7 @@ export class GmailImapSource implements ImapSource {
     catch (err) {
       const e = err as { authenticationFailed?: boolean, responseText?: string, message?: string }
       if (e.authenticationFailed) {
-        throw new Error('Gmail rejected the login. Check that you used an app password (not your normal password) for this account.', { cause: err })
+        throw new ImapAuthError({ cause: err })
       }
       throw new Error(`Could not connect to Gmail IMAP: ${e.responseText ?? e.message}`, { cause: err })
     }

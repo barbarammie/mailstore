@@ -26,30 +26,28 @@ const SYSTEM_ICONS: Record<string, string> = {
   SENT: 'i-lucide-send',
 }
 
-const totals = computed(() => {
-  const list = folders.value ?? []
+/** Trash with its two sub-views, for one account or (account undefined) all accounts */
+function trashItem(account: number | undefined, inGmailTrash: number, gone: number): NavigationMenuItem {
   return {
-    all: list.reduce((n, a) => n + a.total, 0),
-    inGmailTrash: list.reduce((n, a) => n + a.trash.inGmailTrash, 0),
-    gone: list.reduce((n, a) => n + a.trash.gone, 0),
-  }
-})
-
-const topItems = computed<NavigationMenuItem[]>(() => [
-  link('All mail', 'i-lucide-mails', { folder: 'all' }, totals.value.all),
-  {
-    label: 'Trash',
-    icon: 'i-lucide-trash-2',
-    to: { path: '/', query: viewQuery({ folder: 'trash' }) },
-    active: onMail.value && isView({ folder: 'trash' }),
-    badge: totals.value.inGmailTrash + totals.value.gone ? formatCount(totals.value.inGmailTrash + totals.value.gone) : undefined,
-    defaultOpen: true,
+    ...link('Trash', 'i-lucide-trash-2', { account, folder: 'trash' }, inGmailTrash + gone),
+    defaultOpen: inGmailTrash + gone > 0,
     children: [
-      { label: 'In Gmail trash', icon: 'i-lucide-trash', to: { path: '/', query: viewQuery({ folder: 'trash', trash: 'trash' }) }, active: onMail.value && isView({ folder: 'trash', trash: 'trash' }), badge: totals.value.inGmailTrash ? formatCount(totals.value.inGmailTrash) : undefined },
-      { label: 'Gone from Gmail', icon: 'i-lucide-archive-x', to: { path: '/', query: viewQuery({ folder: 'trash', trash: 'gone' }) }, active: onMail.value && isView({ folder: 'trash', trash: 'gone' }), badge: totals.value.gone ? formatCount(totals.value.gone) : undefined },
+      link('In Gmail trash', 'i-lucide-trash', { account, folder: 'trash', trash: 'trash' }, inGmailTrash),
+      link('Gone from Gmail', 'i-lucide-archive-x', { account, folder: 'trash', trash: 'gone' }, gone),
     ],
-  },
-])
+  }
+}
+
+// Combined views across accounts; only useful (and shown) with two or more accounts
+const combinedItems = computed<NavigationMenuItem[]>(() => {
+  const list = folders.value ?? []
+  if (list.length < 2) return []
+  const sum = (f: (a: typeof list[number]) => number) => list.reduce((n, a) => n + f(a), 0)
+  return [
+    link('All mail', 'i-lucide-mails', { folder: 'all' }, sum(a => a.total)),
+    trashItem(undefined, sum(a => a.trash.inGmailTrash), sum(a => a.trash.gone)),
+  ]
+})
 
 const accountItems = computed(() => (folders.value ?? []).map((a) => {
   const items: NavigationMenuItem[] = [
@@ -66,7 +64,7 @@ const accountItems = computed(() => (folders.value ?? []).map((a) => {
   for (const l of a.user) {
     items.push(link(l.name, 'i-lucide-tag', { account: a.accountId, folder: 'label', label: l.id }, l.count, l.color ? { ui: { linkLeadingIcon: 'text-(--label-color)' }, style: { '--label-color': l.color } } : {}))
   }
-  items.push(link('Trash', 'i-lucide-trash-2', { account: a.accountId, folder: 'trash' }, a.trash.inGmailTrash + a.trash.gone))
+  items.push(trashItem(a.accountId, a.trash.inGmailTrash, a.trash.gone))
   return { email: a.email, accountId: a.accountId, items }
 }))
 
@@ -104,21 +102,28 @@ const footerItems = computed<NavigationMenuItem[]>(() => [
       </template>
 
       <template #default="{ collapsed }">
-        <UNavigationMenu
-          :collapsed="collapsed"
-          :items="topItems"
-          orientation="vertical"
-        />
+        <template v-if="combinedItems.length">
+          <USeparator
+            v-if="!collapsed"
+            label="All accounts"
+            :ui="{ label: 'text-xs text-muted' }"
+          />
+          <UNavigationMenu
+            :collapsed="collapsed"
+            :items="combinedItems"
+            orientation="vertical"
+          />
+        </template>
 
         <template
-          v-for="account in accountItems"
+          v-for="(account, index) in accountItems"
           :key="account.accountId"
         >
           <USeparator
             v-if="!collapsed"
             :label="account.email"
             :ui="{ label: 'truncate text-xs text-muted' }"
-            class="mt-2"
+            :class="{ 'mt-2': index > 0 || combinedItems.length }"
           />
           <USeparator
             v-else

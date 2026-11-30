@@ -1,19 +1,26 @@
 <script setup lang="ts">
 /**
- * Fast first import over IMAP with a Gmail app password. The password goes to the server for
- * this one import and is never stored.
+ * Fast import over IMAP with a Gmail app password: the stored one, or a new one that is used
+ * once or remembered (encrypted on the server).
  */
 const open = defineModel<boolean>('open', { default: false })
-const props = defineProps<{ accountId: number, email: string }>()
-const emit = defineEmits<{ started: [] }>()
+const props = defineProps<{ accountId: number, email: string, hasAppPassword: boolean }>()
+const emit = defineEmits<{ started: [], changed: [] }>()
+const toast = useToast()
 
 const password = ref('')
+const remember = ref(false)
+const enterNew = ref(false)
 const submitting = ref(false)
 const error = ref<string | null>(null)
+
+const useStored = computed(() => props.hasAppPassword && !enterNew.value)
 
 watch(open, (value) => {
   if (value) {
     password.value = ''
+    remember.value = false
+    enterNew.value = false
     error.value = null
   }
 })
@@ -22,16 +29,32 @@ async function submit() {
   submitting.value = true
   error.value = null
   try {
-    await $fetch(`/api/accounts/${props.accountId}/import`, { method: 'POST', body: { appPassword: password.value } })
+    await $fetch(`/api/accounts/${props.accountId}/import`, {
+      method: 'POST',
+      body: useStored.value ? {} : { appPassword: password.value, remember: remember.value },
+    })
     password.value = ''
     open.value = false
     emit('started')
   }
   catch (err) {
     error.value = errorMessage(err)
+    // A rejected stored password is removed by the server
+    if (useStored.value) emit('changed')
   }
   finally {
     submitting.value = false
+  }
+}
+
+async function forget() {
+  try {
+    await $fetch(`/api/accounts/${props.accountId}/app-password`, { method: 'DELETE' })
+    toast.add({ title: 'App password forgotten', description: 'Also delete it in your Google account.', color: 'success' })
+    emit('changed')
+  }
+  catch (err) {
+    error.value = errorMessage(err)
   }
 }
 </script>
@@ -48,38 +71,62 @@ async function submit() {
           Downloads your mailbox over IMAP, which has no per-minute limit. Thousands of messages take
           minutes instead of hours. Afterwards the normal sync takes over.
         </p>
-        <ol class="list-decimal ps-5 space-y-1 text-muted">
-          <li>
-            Turn on <strong class="text-default">2-Step Verification</strong> for this Google account, if it isn't on yet.
-          </li>
-          <li>
-            Create an app password at
-            <ULink
-              to="https://myaccount.google.com/apppasswords"
-              target="_blank"
-              class="text-primary"
-            >myaccount.google.com/apppasswords</ULink>
-            (any name, e.g. "Mailstore") and paste it below.
-          </li>
-          <li>When the import is done, delete the app password again.</li>
-        </ol>
+
+        <template v-if="useStored">
+          <UAlert
+            icon="i-lucide-key-round"
+            color="neutral"
+            variant="subtle"
+            title="An app password is stored for this account"
+            description="It is also used automatically for the first sync, the weekly comparison and Full sync."
+            :actions="[
+              { label: 'Forget it', color: 'error', variant: 'ghost', onClick: forget },
+              { label: 'Use another', color: 'neutral', variant: 'ghost', onClick: () => { enterNew = true } },
+            ]"
+          />
+        </template>
+
+        <template v-else>
+          <ol class="list-decimal ps-5 space-y-1 text-muted">
+            <li>
+              Turn on <strong class="text-default">2-Step Verification</strong> for this Google account, if it isn't on yet.
+            </li>
+            <li>
+              Create an app password at
+              <ULink
+                to="https://myaccount.google.com/apppasswords"
+                target="_blank"
+                class="text-primary"
+              >myaccount.google.com/apppasswords</ULink>
+              (any name, e.g. "Mailstore") and paste it below.
+            </li>
+          </ol>
+          <UFormField label="App password">
+            <UInput
+              v-model="password"
+              type="password"
+              autocomplete="off"
+              placeholder="xxxx xxxx xxxx xxxx"
+              class="w-full"
+              @keydown.enter="password && submit()"
+            />
+          </UFormField>
+          <UCheckbox
+            v-model="remember"
+            label="Remember this app password"
+            :description="remember
+              ? 'Stored encrypted. Used for this import, the first sync, the weekly comparison and Full sync. An app password gives full access to the mailbox; Mailstore only reads.'
+              : 'Used for this import only and not saved. Delete it in Google afterwards.'"
+          />
+        </template>
+
         <UAlert
           icon="i-lucide-shield-check"
           color="neutral"
           variant="subtle"
-          title="Read-only, never stored"
-          description="Folders are opened read-only and messages are not marked as read. The app password is only used for this import and is not saved."
+          title="Read-only"
+          description="Folders are opened read-only and messages are not marked as read. Nothing in Gmail changes."
         />
-        <UFormField label="App password">
-          <UInput
-            v-model="password"
-            type="password"
-            autocomplete="off"
-            placeholder="xxxx xxxx xxxx xxxx"
-            class="w-full"
-            @keydown.enter="password && submit()"
-          />
-        </UFormField>
         <UAlert
           v-if="error"
           color="error"
@@ -99,7 +146,7 @@ async function submit() {
         <UButton
           label="Start import"
           icon="i-lucide-zap"
-          :disabled="!password"
+          :disabled="!useStored && !password"
           :loading="submitting"
           @click="submit"
         />

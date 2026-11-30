@@ -4,6 +4,7 @@ import type { accounts } from '../db/schema'
 import { BlobStore } from '../services/blobs'
 import { decryptSecret } from '../services/crypto'
 import { GmailProvider, type OAuthConfig } from '../sync/gmail'
+import { GmailImapSource } from '../sync/imap'
 import type { RunnerDeps } from '../sync/runner'
 
 let db: Db | undefined
@@ -52,11 +53,18 @@ export function providerFor(account: typeof accounts.$inferSelect) {
   return new GmailProvider(oauthConfig(), token, `account:${account.id}`)
 }
 
+/** IMAP access from the stored (encrypted) app password, or null when none is stored */
+export function imapFor(account: typeof accounts.$inferSelect) {
+  if (!account.imapPasswordEnc) return null
+  return new GmailImapSource(account.email, decryptSecret(account.imapPasswordEnc, useRuntimeConfig().secretKey))
+}
+
 export function useSyncDeps(): RunnerDeps {
   return {
     db: useDb(),
     blobs: useBlobs(),
     providerFor,
+    imapFor,
     reconcileDays: Number(useRuntimeConfig().reconcileDays) || 7,
   }
 }

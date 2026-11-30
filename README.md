@@ -65,9 +65,14 @@ on the account card downloads the mailbox over IMAP instead, which has no per-mi
 
 1. Turn on 2-Step Verification for the Google account.
 2. Create an app password at <https://myaccount.google.com/apppasswords>.
-3. Click **Fast import** and paste it. When the import is done, delete the app password.
+3. Click **Fast import** and paste it.
 
-The app password is only used for that import and is never stored. Folders are opened
+By default the app password is used for that import only and never stored; delete it in Google
+afterwards. Tick **Remember** to keep it (encrypted with `NUXT_SECRET_KEY`, like the Google
+token): the first sync, the weekly comparison and **Full sync** then download over IMAP too, and
+**Fast import** starts without asking. An app password gives full access to the mailbox, even
+though Mailstore only reads; **Forget** in the dialog removes it, and when Gmail rejects it
+(deleted or revoked) Mailstore removes it and continues through the API. Folders are opened
 read-only (`EXAMINE`) and messages are fetched with `BODY.PEEK`, so nothing in Gmail changes,
 not even the read state. Afterwards the API sync takes over. Gmail categories (Promotions,
 Social, …) are not available over IMAP; a Full sync with "refresh labels" adds them later.

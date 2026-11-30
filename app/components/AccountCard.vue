@@ -7,6 +7,7 @@ export interface Account {
   lastReconcileAt: number | null
   lastError: string | null
   initialSyncDone: boolean
+  hasAppPassword: boolean
   running: boolean
   counts: { active: number, inGmailTrash: number, gone: number, size: number }
   lastRun: {
@@ -153,6 +154,18 @@ function runChanges(r: { added: number, trashed: number, gone: number, restored:
         >
           Not synced yet
         </UBadge>
+        <UTooltip
+          v-if="account.hasAppPassword"
+          text="An app password is stored: downloads use IMAP"
+        >
+          <UBadge
+            color="neutral"
+            variant="subtle"
+            icon="i-lucide-key-round"
+          >
+            IMAP
+          </UBadge>
+        </UTooltip>
         <USwitch
           :model-value="account.syncEnabled"
           label="Auto-sync"
@@ -326,7 +339,9 @@ function runChanges(r: { added: number, trashed: number, gone: number, restored:
     v-model:open="importOpen"
     :account-id="account.id"
     :email="account.email"
+    :has-app-password="account.hasAppPassword"
     @started="emit('changed')"
+    @changed="emit('changed')"
   />
 
   <UModal

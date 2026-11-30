@@ -1,0 +1,1 @@
+ALTER TABLE `accounts` ADD `imap_password_enc` text;

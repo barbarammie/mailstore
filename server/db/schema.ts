@@ -10,6 +10,11 @@ export const accounts = sqliteTable('accounts', {
   provider: text('provider', { enum: ['gmail'] }).notNull().default('gmail'),
   /** AES-256-GCM encrypted OAuth refresh token (see server/services/crypto.ts) */
   refreshTokenEnc: text('refresh_token_enc').notNull(),
+  /**
+   * Optional Gmail app password for IMAP downloads, AES-256-GCM encrypted like the token.
+   * Only stored when the user ticks "Remember"; removed automatically when Gmail rejects it.
+   */
+  imapPasswordEnc: text('imap_password_enc'),
   /** Gmail historyId to resume incremental sync from; null until the first full sync completed */
   historyId: text('history_id'),
   syncEnabled: integer('sync_enabled', { mode: 'boolean' }).notNull().default(true),

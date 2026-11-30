@@ -31,6 +31,7 @@ export function listAccounts(db: Db, isRunning: (id: number) => boolean) {
       lastReconcileAt: a.lastReconcileAt,
       lastError: a.lastError,
       initialSyncDone: !!a.historyId,
+      hasAppPassword: !!a.imapPasswordEnc,
       running: isRunning(a.id),
       counts: { active: c?.active ?? 0, inGmailTrash: c?.inGmailTrash ?? 0, gone: c?.gone ?? 0, size: c?.size ?? 0 },
       lastRun: db.select().from(syncRuns).where(eq(syncRuns.accountId, a.id)).orderBy(desc(syncRuns.id)).limit(1).get() ?? null,

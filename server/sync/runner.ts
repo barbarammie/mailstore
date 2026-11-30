@@ -2,8 +2,8 @@ import { and, desc, eq } from 'drizzle-orm'
 import type { Db } from '../db/client'
 import { accounts, syncRuns } from '../db/schema'
 import type { BlobStore } from '../services/blobs'
-import { emptyStats, incrementalSync, initialSync, reconcile, type SyncContext, type SyncStats } from './engine'
-import { importViaImap, type ImapSource } from './imap'
+import { emptyStats, incrementalSync, reconcile, type SyncContext, type SyncStats } from './engine'
+import { ImapAuthError, importViaImap, type ImapSource } from './imap'
 import { HistoryExpiredError, type MailProvider } from './provider'
 
 export type SyncMode = 'auto' | 'full' | 'import'
@@ -13,6 +13,8 @@ export interface RunnerDeps {
   db: Db
   blobs: BlobStore
   providerFor: (account: Account) => MailProvider
+  /** Stored IMAP access for an account (not connected yet), or null when none is stored */
+  imapFor?: (account: Account) => ImapSource | null
   /** Days between automatic reconciles */
   reconcileDays?: number
   now?: () => number
@@ -44,6 +46,10 @@ export class SyncBusyError extends Error {
  * - full: reconcile + download everything missing (+ optional label refresh).
  * - import: fast download over IMAP, then a reconcile through the API to pick up the rest and
  *   set the history cursor.
+ *
+ * When an app password is stored for the account, every run that compares complete id lists
+ * (initial, reconcile, full) downloads over IMAP first. A rejected stored password is removed
+ * and the run continues through the API.
  */
 export async function runSync(deps: RunnerDeps, accountId: number, mode: SyncMode, opts: RunOptions = {}): Promise<SyncStats> {
   if (running.has(accountId)) {
@@ -54,6 +60,7 @@ export async function runSync(deps: RunnerDeps, accountId: number, mode: SyncMod
   const { db } = deps
   const clock = deps.now ?? Date.now
   let runId: number | undefined
+  let imap = opts.imap
   try {
     const account = db.select().from(accounts).where(eq(accounts.id, accountId)).get()
     if (!account) throw new Error(`Account ${accountId} not found`)
@@ -84,30 +91,57 @@ export async function runSync(deps: RunnerDeps, accountId: number, mode: SyncMod
     const stats = emptyStats()
     const ctx: SyncContext = { db, blobs: deps.blobs, provider: deps.providerFor(account), accountId, now: clock, onProgress: writeProgress }
 
-    if (kind === 'import') {
-      if (!opts.imap) throw new Error('IMAP import needs a connected IMAP source')
-      await importViaImap(ctx, opts.imap, stats)
-      await opts.imap.close()
-      // Second phase: compare with the API (cheap id listings), download leftovers, set cursor
-      stats.processed = 0
-      await reconcile(ctx, { download: true, refreshLabels: false }, stats)
+    // Connects the stored app password, if any; falls back to the API when that fails
+    let notice: string | null = null
+    const useStoredImap = async () => {
+      if (imap || !deps.imapFor) return
+      const source = deps.imapFor(account)
+      if (!source) return
+      try {
+        await source.connect?.()
+        imap = source
+      }
+      catch (err) {
+        await source.close().catch(() => {})
+        if (err instanceof ImapAuthError) {
+          db.update(accounts).set({ imapPasswordEnc: null }).where(eq(accounts.id, accountId)).run()
+          notice = 'Gmail rejected the stored app password, so it was removed; downloaded through the API instead'
+        }
+        else {
+          notice = `IMAP was not available (${(err as Error).message}); downloaded through the API instead`
+        }
+        console.warn(`[sync] ${account.email}: ${notice}`)
+      }
     }
-    else if (kind === 'full') await reconcile(ctx, { download: true, refreshLabels: !!opts.refreshLabels }, stats)
-    else if (kind === 'initial') await initialSync(ctx, stats)
-    else if (kind === 'reconcile') await reconcile(ctx, { download: true, refreshLabels: false }, stats)
-    else {
+    // IMAP download first (when available), then the API comparison that sets the cursor
+    const compare = async (refreshLabels: boolean) => {
+      if (imap) {
+        await importViaImap(ctx, imap, stats)
+        await imap.close().catch(() => {})
+        stats.processed = 0
+      }
+      await reconcile(ctx, { download: true, refreshLabels }, stats)
+    }
+
+    if (kind === 'import' && !imap) throw new Error('IMAP import needs a connected IMAP source')
+    if (kind === 'incremental') {
       try {
         await incrementalSync(ctx, stats)
       }
       catch (err) {
         if (!(err instanceof HistoryExpiredError)) throw err
         kind = 'reconcile'
-        await reconcile(ctx, { download: true, refreshLabels: false }, stats)
+        await useStoredImap()
+        await compare(false)
       }
+    }
+    else {
+      await useStoredImap()
+      await compare(kind === 'full' && !!opts.refreshLabels)
     }
 
     writeProgress(stats, true)
-    db.update(syncRuns).set({ status: 'ok', finishedAt: clock() }).where(eq(syncRuns.id, id)).run()
+    db.update(syncRuns).set({ status: 'ok', finishedAt: clock(), error: notice }).where(eq(syncRuns.id, id)).run()
     db.update(accounts).set({ lastSyncAt: clock(), lastError: null }).where(eq(accounts.id, accountId)).run()
     return stats
   }
@@ -119,7 +153,7 @@ export async function runSync(deps: RunnerDeps, accountId: number, mode: SyncMod
   }
   finally {
     running.delete(accountId)
-    await opts.imap?.close().catch(() => {})
+    await imap?.close().catch(() => {})
   }
 }
 

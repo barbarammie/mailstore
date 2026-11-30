@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { syncRuns } from '../../server/db/schema'
-import { apiIdFromImap, importViaImap, labelIdsFromImap, type ImapFolderKind, type ImapMessageMeta, type ImapSource } from '../../server/sync/imap'
+import { accounts, syncRuns } from '../../server/db/schema'
+import { apiIdFromImap, ImapAuthError, importViaImap, labelIdsFromImap, type ImapFolderKind, type ImapMessageMeta, type ImapSource } from '../../server/sync/imap'
 import { runSync } from '../../server/sync/runner'
 import type { FakeGmail } from '../fixtures/fake-provider'
 import { setup } from '../fixtures/setup'
@@ -110,6 +110,43 @@ describe('IMAP import', () => {
     t.gmail.add('18c0000000000007')
     t.gmail.trash('18c0000000000001')
     expect(await runSync(t.deps, t.accountId, 'auto')).toMatchObject({ added: 1, trashed: 1 })
+  })
+
+  it('uses a stored app password for the first sync, reconcile and full sync, not for normal syncs', async () => {
+    const t = mailbox()
+    let connects = 0
+    t.deps.imapFor = () => Object.assign(new FakeImap(t.gmail), { connect: async () => void connects++ })
+
+    await runSync(t.deps, t.accountId, 'auto')
+    expect(t.db.select().from(syncRuns).get()).toMatchObject({ kind: 'initial', status: 'ok', added: 4 })
+    expect(t.gmail.calls.getMessage).toBe(0)
+    expect(connects).toBe(1)
+
+    t.gmail.add('18c0000000000007')
+    await runSync(t.deps, t.accountId, 'auto')
+    expect(connects).toBe(1)
+    expect(t.gmail.calls.getMessage).toBe(1)
+
+    t.gmail.add('18c0000000000008')
+    await runSync(t.deps, t.accountId, 'full')
+    expect(connects).toBe(2)
+    expect(t.gmail.calls.getMessage).toBe(1)
+    expect(t.message('18c0000000000008')).toBeDefined()
+  })
+
+  it('removes a stored app password that Gmail rejects and continues through the API', async () => {
+    const t = mailbox()
+    t.db.update(accounts).set({ imapPasswordEnc: 'stored' }).run()
+    t.deps.imapFor = () => Object.assign(new FakeImap(t.gmail), {
+      connect: async () => {
+        throw new ImapAuthError()
+      },
+    })
+
+    await runSync(t.deps, t.accountId, 'auto')
+    expect(t.db.select().from(syncRuns).get()).toMatchObject({ status: 'ok', added: 4, error: expect.stringMatching(/rejected the stored app password/) })
+    expect(t.db.select().from(accounts).get()!.imapPasswordEnc).toBeNull()
+    expect(t.gmail.calls.getMessage).toBeGreaterThan(0)
   })
 
   it('closes the connection when the import fails', async () => {
