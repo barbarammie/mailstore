@@ -32,6 +32,7 @@ const KIND_LABELS: Record<string, string> = {
   incremental: 'Sync',
   reconcile: 'Reconcile',
   full: 'Full sync',
+  import: 'IMAP import',
 }
 
 const progress = computed(() => {
@@ -62,6 +63,7 @@ async function toggleAuto(value: boolean) {
 
 // --- full sync dialog ---
 const fullOpen = ref(false)
+const importOpen = ref(false)
 const refreshLabels = ref(false)
 async function startFull() {
   fullOpen.value = false
@@ -279,6 +281,18 @@ function runChanges(r: { added: number, trashed: number, gone: number, restored:
           :disabled="account.running"
           @click="fullOpen = true"
         />
+        <UTooltip
+          text="Download the whole mailbox quickly over IMAP with an app password"
+        >
+          <UButton
+            icon="i-lucide-zap"
+            label="Fast import"
+            color="neutral"
+            :variant="account.initialSyncDone ? 'ghost' : 'outline'"
+            :disabled="account.running"
+            @click="importOpen = true"
+          />
+        </UTooltip>
         <UButton
           icon="i-lucide-file-down"
           label="Export mbox"
@@ -307,6 +321,13 @@ function runChanges(r: { added: number, trashed: number, gone: number, restored:
       </div>
     </template>
   </UCard>
+
+  <ImapImportModal
+    v-model:open="importOpen"
+    :account-id="account.id"
+    :email="account.email"
+    @started="emit('changed')"
+  />
 
   <UModal
     v-model:open="fullOpen"

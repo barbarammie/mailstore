@@ -1,0 +1,125 @@
+import { describe, expect, it } from 'vitest'
+import { syncRuns } from '../../server/db/schema'
+import { apiIdFromImap, importViaImap, labelIdsFromImap, type ImapFolderKind, type ImapMessageMeta, type ImapSource } from '../../server/sync/imap'
+import { runSync } from '../../server/sync/runner'
+import type { FakeGmail } from '../fixtures/fake-provider'
+import { setup } from '../fixtures/setup'
+
+const IMAP_NAMES: Record<string, string> = { INBOX: '\\Inbox', SENT: '\\Sent', IMPORTANT: '\\Important', DRAFT: '\\Draft', Label_1: 'Receipts' }
+
+/** Gmail IMAP view of a FakeGmail mailbox: All Mail (no trash/spam) and Trash */
+class FakeImap implements ImapSource {
+  closed = 0
+  fetched = 0
+  constructor(private gmail: FakeGmail) {}
+
+  private metas(kind: ImapFolderKind): ImapMessageMeta[] {
+    return [...this.gmail.messages].filter(([, m]) => (kind === 'trash') === m.labels.has('TRASH') && !m.labels.has('SPAM'))
+      .map(([id, m], i) => ({
+        uid: i + 1,
+        emailId: BigInt(`0x${id}`).toString(),
+        threadId: BigInt(`0x${id}`).toString(),
+        gmailLabels: [...m.labels].map(l => IMAP_NAMES[l]).filter((l): l is string => !!l),
+        flags: [...(m.labels.has('UNREAD') ? [] : ['\\Seen']), ...(m.labels.has('STARRED') ? ['\\Flagged'] : [])],
+        internalDate: m.internalDate,
+        size: m.raw.length,
+      }))
+  }
+
+  async folders() {
+    return [{ path: '[Gmail]/All Mail', kind: 'all' as const }, { path: '[Gmail]/Trash', kind: 'trash' as const }]
+  }
+
+  async list(path: string) {
+    return this.metas(path.endsWith('Trash') ? 'trash' : 'all')
+  }
+
+  async fetchRaw(path: string, uids: number[], onMessage: (meta: ImapMessageMeta, raw: Buffer) => Promise<void>) {
+    for (const meta of this.metas(path.endsWith('Trash') ? 'trash' : 'all').filter(m => uids.includes(m.uid))) {
+      this.fetched++
+      const id = BigInt(meta.emailId).toString(16)
+      await onMessage(meta, this.gmail.messages.get(id)!.raw)
+    }
+  }
+
+  async close() {
+    this.closed++
+  }
+}
+
+function mailbox() {
+  const t = setup()
+  t.gmail.add('18c0000000000001', ['INBOX', 'UNREAD', 'Label_1'])
+  t.gmail.add('18c0000000000002', ['SENT'])
+  t.gmail.add('18c0000000000003', ['TRASH'])
+  t.gmail.add('18c0000000000004', ['DRAFT'])
+  t.gmail.add('18c0000000000005', ['SPAM'])
+  t.gmail.add('18c0000000000006', ['INBOX', 'STARRED', 'CATEGORY_PROMOTIONS'])
+  return t
+}
+
+describe('IMAP id and label mapping', () => {
+  it('converts Gmail IMAP ids to API ids', () => {
+    // 0x18c34c7645268041 = 1784353948218851393
+    expect(apiIdFromImap('1784353948218851393')).toBe('18c34c7645268041')
+    expect(() => apiIdFromImap('abc')).toThrow(/Gmail/)
+  })
+
+  it('maps system labels, user labels, flags and the trash folder', () => {
+    const byName = new Map([['Receipts', 'Label_1'], ['receipts', 'Label_1']])
+    expect(labelIdsFromImap({ gmailLabels: ['\\Inbox', '\\Important', 'Receipts', 'Unknown'], flags: ['\\Seen'] }, 'all', byName).sort())
+      .toEqual(['IMPORTANT', 'INBOX', 'Label_1'])
+    expect(labelIdsFromImap({ gmailLabels: [], flags: ['\\Flagged'] }, 'trash', byName).sort())
+      .toEqual(['STARRED', 'TRASH', 'UNREAD'])
+  })
+})
+
+describe('IMAP import', () => {
+  it('imports mail and trash with the API ids and labels, skipping drafts and spam', async () => {
+    const t = mailbox()
+    const stats = await importViaImap(t.ctx, new FakeImap(t.gmail))
+
+    expect(stats).toMatchObject({ added: 4, processed: 4, total: 4 })
+    expect(t.message('18c0000000000001')).toMatchObject({ state: 'active', labels: ['INBOX', 'Label_1', 'UNREAD'], threadId: '18c0000000000001', snippet: 'Body text' })
+    expect(t.message('18c0000000000003')).toMatchObject({ state: 'trashed', gmailStatus: 'trash' })
+    expect(t.message('18c0000000000004')).toBeUndefined()
+    expect(t.message('18c0000000000005')).toBeUndefined()
+    // Categories are not available over IMAP
+    expect(t.message('18c0000000000006')!.labels).toEqual(['INBOX', 'STARRED'])
+  })
+
+  it('skips messages that are already archived', async () => {
+    const t = mailbox()
+    const imap = new FakeImap(t.gmail)
+    await importViaImap(t.ctx, imap)
+    const again = await importViaImap(t.ctx, imap)
+    expect(again).toMatchObject({ added: 0, total: 0 })
+    expect(imap.fetched).toBe(4)
+  })
+
+  it('runs as an import run: IMAP first, then an API reconcile that downloads nothing', async () => {
+    const t = mailbox()
+    const imap = new FakeImap(t.gmail)
+    await runSync(t.deps, t.accountId, 'import', { imap })
+
+    expect(t.gmail.calls.getMessage).toBe(0)
+    expect(imap.closed).toBeGreaterThan(0)
+    expect(t.db.select().from(syncRuns).get()).toMatchObject({ kind: 'import', status: 'ok', added: 4 })
+
+    // From here on the normal API sync takes over
+    t.gmail.add('18c0000000000007')
+    t.gmail.trash('18c0000000000001')
+    expect(await runSync(t.deps, t.accountId, 'auto')).toMatchObject({ added: 1, trashed: 1 })
+  })
+
+  it('closes the connection when the import fails', async () => {
+    const t = mailbox()
+    const imap = new FakeImap(t.gmail)
+    imap.list = async () => {
+      throw new Error('[ALERT] Account exceeded bandwidth limits')
+    }
+    await expect(runSync(t.deps, t.accountId, 'import', { imap })).rejects.toThrow(/bandwidth/)
+    expect(imap.closed).toBe(1)
+    expect(t.db.select().from(syncRuns).get()).toMatchObject({ kind: 'import', status: 'error' })
+  })
+})

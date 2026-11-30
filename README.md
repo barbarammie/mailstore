@@ -56,6 +56,22 @@ Mailstore on e.g. `http://192.168.1.20:3000`, Google sends you to `http://localh
 signing in, which shows an error page. Copy that URL from the address bar into the dialog in
 Mailstore. Behind HTTPS (reverse proxy, Tailscale Serve) the redirect just works.
 
+## Fast first import (IMAP)
+
+The Gmail API allows new Google Cloud projects only 6,000 quota units per minute per user,
+about 100 message downloads per minute. A large first sync therefore takes hours. **Fast import**
+on the account card downloads the mailbox over IMAP instead, which has no per-minute limit
+(only Gmail's daily IMAP download cap of roughly 2.5 GB):
+
+1. Turn on 2-Step Verification for the Google account.
+2. Create an app password at <https://myaccount.google.com/apppasswords>.
+3. Click **Fast import** and paste it. When the import is done, delete the app password.
+
+The app password is only used for that import and is never stored. Folders are opened
+read-only (`EXAMINE`) and messages are fetched with `BODY.PEEK`, so nothing in Gmail changes,
+not even the read state. Afterwards the API sync takes over. Gmail categories (Promotions,
+Social, …) are not available over IMAP; a Full sync with "refresh labels" adds them later.
+
 ## Run with Docker
 
 ```sh

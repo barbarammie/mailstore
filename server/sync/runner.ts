@@ -3,9 +3,10 @@ import type { Db } from '../db/client'
 import { accounts, syncRuns } from '../db/schema'
 import type { BlobStore } from '../services/blobs'
 import { emptyStats, incrementalSync, initialSync, reconcile, type SyncContext, type SyncStats } from './engine'
+import { importViaImap, type ImapSource } from './imap'
 import { HistoryExpiredError, type MailProvider } from './provider'
 
-export type SyncMode = 'auto' | 'full'
+export type SyncMode = 'auto' | 'full' | 'import'
 type Account = typeof accounts.$inferSelect
 
 export interface RunnerDeps {
@@ -20,6 +21,8 @@ export interface RunnerDeps {
 export interface RunOptions {
   /** Full sync only: re-read labels of every archived message */
   refreshLabels?: boolean
+  /** Import only: connected IMAP source; closed when the run ends */
+  imap?: ImapSource
 }
 
 const running = new Set<number>()
@@ -39,9 +42,14 @@ export class SyncBusyError extends Error {
  * - auto: initial sync when there is no cursor yet, a reconcile when the last one is older than
  *   `reconcileDays` or Gmail's history expired, otherwise an incremental sync.
  * - full: reconcile + download everything missing (+ optional label refresh).
+ * - import: fast download over IMAP, then a reconcile through the API to pick up the rest and
+ *   set the history cursor.
  */
 export async function runSync(deps: RunnerDeps, accountId: number, mode: SyncMode, opts: RunOptions = {}): Promise<SyncStats> {
-  if (running.has(accountId)) throw new SyncBusyError()
+  if (running.has(accountId)) {
+    await opts.imap?.close().catch(() => {})
+    throw new SyncBusyError()
+  }
   running.add(accountId)
   const { db } = deps
   const clock = deps.now ?? Date.now
@@ -54,7 +62,7 @@ export async function runSync(deps: RunnerDeps, accountId: number, mode: SyncMod
       || clock() - account.lastReconcileAt > (deps.reconcileDays ?? 7) * 86_400_000
     let kind: typeof syncRuns.$inferInsert['kind'] = mode === 'full'
       ? 'full'
-      : !account.historyId ? 'initial' : reconcileDue ? 'reconcile' : 'incremental'
+      : mode === 'import' ? 'import' : !account.historyId ? 'initial' : reconcileDue ? 'reconcile' : 'incremental'
 
     runId = db.insert(syncRuns).values({ accountId, kind, startedAt: clock() }).returning({ id: syncRuns.id }).get().id
     const id = runId
@@ -76,7 +84,15 @@ export async function runSync(deps: RunnerDeps, accountId: number, mode: SyncMod
     const stats = emptyStats()
     const ctx: SyncContext = { db, blobs: deps.blobs, provider: deps.providerFor(account), accountId, now: clock, onProgress: writeProgress }
 
-    if (kind === 'full') await reconcile(ctx, { download: true, refreshLabels: !!opts.refreshLabels }, stats)
+    if (kind === 'import') {
+      if (!opts.imap) throw new Error('IMAP import needs a connected IMAP source')
+      await importViaImap(ctx, opts.imap, stats)
+      await opts.imap.close()
+      // Second phase: compare with the API (cheap id listings), download leftovers, set cursor
+      stats.processed = 0
+      await reconcile(ctx, { download: true, refreshLabels: false }, stats)
+    }
+    else if (kind === 'full') await reconcile(ctx, { download: true, refreshLabels: !!opts.refreshLabels }, stats)
     else if (kind === 'initial') await initialSync(ctx, stats)
     else if (kind === 'reconcile') await reconcile(ctx, { download: true, refreshLabels: false }, stats)
     else {
@@ -103,6 +119,7 @@ export async function runSync(deps: RunnerDeps, accountId: number, mode: SyncMod
   }
   finally {
     running.delete(accountId)
+    await opts.imap?.close().catch(() => {})
   }
 }
 

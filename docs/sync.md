@@ -21,6 +21,20 @@ purge does (`server/services/trash.ts`).
 | reconcile | weekly, or when Gmail's history expired (404) | compare complete id lists with the archive, download missing |
 | full | "Full sync" button | reconcile, optionally re-read the labels of every message |
 
+An **import** run (`server/sync/imap.ts`) downloads over IMAP with an app password first and then
+runs a reconcile through the API. Gmail's IMAP message id (`X-GM-MSGID`, decimal) is the API id
+in hexadecimal, so both paths fill the same records and the reconcile downloads nothing that IMAP
+already delivered. Labels come from `X-GM-LABELS` (system labels like `\Inbox`, user labels by
+name) and flags (`\Seen` absent → `UNREAD`, `\Flagged` → `STARRED`); messages from the Trash
+folder get `TRASH`.
+
+### Quota
+
+New projects get 6,000 units per minute per user in Google's newer cost model, which works out
+to about 100 `messages.get` calls per minute. All calls for an account share a `RateLimiter`
+(`server/sync/limit.ts`) that counts documented units (5 per message): it starts at ~8 units/s,
+lowers the rate by 25% and pauses 20 s on a quota error, and raises it by 10% per quiet 30 s.
+
 The cursor (`accounts.history_id`) is taken from Gmail *before* listing, so changes made during
 a long sync are replayed by the next incremental sync. An initial sync that is interrupted
 resumes where it stopped: messages that are already archived are never downloaded again.

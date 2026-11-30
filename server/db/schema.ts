@@ -95,7 +95,7 @@ export const attachments = sqliteTable('attachments', {
 export const syncRuns = sqliteTable('sync_runs', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   accountId: integer('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
-  kind: text('kind', { enum: ['initial', 'incremental', 'reconcile', 'full'] }).notNull(),
+  kind: text('kind', { enum: ['initial', 'incremental', 'reconcile', 'full', 'import'] }).notNull(),
   status: text('status', { enum: ['running', 'ok', 'error'] }).notNull().default('running'),
   startedAt: integer('started_at').notNull().default(now),
   finishedAt: integer('finished_at'),
