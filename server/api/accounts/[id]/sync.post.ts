@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm'
 import { z } from 'zod'
 import { accounts } from '../../../db/schema'
-import { isRunning, runSync } from '../../../sync/runner'
+import { isRunning, logRunEnd, runSync } from '../../../sync/runner'
 
 const body = z.object({
   mode: z.enum(['auto', 'full']).default('auto'),
@@ -17,9 +17,7 @@ export default defineEventHandler(async (event) => {
   }
   if (isRunning(id)) throw createError({ statusCode: 409, statusMessage: 'A sync is already running for this account' })
 
-  runSync(useSyncDeps(), id, mode, { refreshLabels }).catch((err) => {
-    console.error(`[sync] account ${id} failed:`, err instanceof Error ? err.message : err)
-  })
+  runSync(useSyncDeps(), id, mode, { refreshLabels }).catch(err => logRunEnd('sync', id, err))
   setResponseStatus(event, 202)
   return { started: true }
 })

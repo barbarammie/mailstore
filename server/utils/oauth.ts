@@ -18,7 +18,8 @@ export function authorizationUrl() {
   pending.set(state, now + TTL)
   const url = oauthClient(config).generateAuthUrl({
     access_type: 'offline',
-    prompt: 'consent',
+    // Always show the account chooser, so adding a second account never picks the signed-in one
+    prompt: 'select_account consent',
     scope: GMAIL_SCOPES,
     state,
   })

@@ -52,6 +52,22 @@ async function sync(mode: 'auto' | 'full', refreshLabels = false) {
   }
 }
 
+const stopping = ref(false)
+async function stop() {
+  stopping.value = true
+  try {
+    await $fetch(`/api/accounts/${props.account.id}/stop`, { method: 'POST' })
+    toast.add({ title: 'Stopping sync', description: 'It stops after the requests in progress.' })
+    emit('changed')
+  }
+  catch (err) {
+    toast.add({ title: 'Could not stop the sync', description: errorMessage(err), color: 'error' })
+  }
+  finally {
+    stopping.value = false
+  }
+}
+
 async function toggleAuto(value: boolean) {
   try {
     await $fetch(`/api/accounts/${props.account.id}`, { method: 'PATCH', body: { syncEnabled: value } })
@@ -258,7 +274,7 @@ function runChanges(r: { added: number, trashed: number, gone: number, restored:
           </template>
           <template #status-cell="{ row }">
             <UBadge
-              :color="row.original.status === 'ok' ? 'success' : row.original.status === 'error' ? 'error' : 'info'"
+              :color="row.original.status === 'ok' ? 'success' : row.original.status === 'error' ? 'error' : row.original.status === 'cancelled' ? 'neutral' : 'info'"
               variant="subtle"
               size="sm"
             >
@@ -280,10 +296,23 @@ function runChanges(r: { added: number, trashed: number, gone: number, restored:
 
     <template #footer>
       <div class="flex flex-wrap gap-2">
+        <UTooltip
+          v-if="account.running"
+          text="Stops after the requests in progress. Nothing is lost; the next sync continues from here."
+        >
+          <UButton
+            icon="i-lucide-square"
+            label="Stop"
+            color="error"
+            variant="soft"
+            :loading="stopping"
+            @click="stop"
+          />
+        </UTooltip>
         <UButton
+          v-else
           icon="i-lucide-refresh-cw"
           label="Sync now"
-          :disabled="account.running"
           @click="sync('auto')"
         />
         <UButton
@@ -295,14 +324,15 @@ function runChanges(r: { added: number, trashed: number, gone: number, restored:
           @click="fullOpen = true"
         />
         <UTooltip
-          text="Download the whole mailbox quickly over IMAP with an app password"
+          :text="account.running
+            ? 'Stops the running sync and downloads the rest quickly over IMAP'
+            : 'Download the whole mailbox quickly over IMAP with an app password'"
         >
           <UButton
             icon="i-lucide-zap"
             label="Fast import"
             color="neutral"
             :variant="account.initialSyncDone ? 'ghost' : 'outline'"
-            :disabled="account.running"
             @click="importOpen = true"
           />
         </UTooltip>

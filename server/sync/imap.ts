@@ -48,6 +48,28 @@ export class ImapAuthError extends Error {
   }
 }
 
+/** Gmail's IMAP limits were hit: the daily download bandwidth (~2.5 GB) or too many connections */
+export class ImapLimitError extends Error {
+  constructor(options?: ErrorOptions) {
+    super('Gmail\'s daily IMAP download limit (about 2.5 GB per day) has been reached. Everything imported so far is kept; run Fast import again tomorrow to continue.', options)
+  }
+}
+
+/** Recognises Gmail's limit responses, e.g. "[ALERT] Account exceeded command or bandwidth limits" */
+export function isImapLimitResponse(err: unknown): boolean {
+  const e = err as { responseText?: string, message?: string, serverResponseCode?: string }
+  const text = `${e?.serverResponseCode ?? ''} ${e?.responseText ?? ''} ${e?.message ?? ''}`
+  return /bandwidth|exceeded|overquota|too many simultaneous/i.test(text)
+}
+
+/** Translates imapflow errors into the errors the runner understands */
+function translate(err: unknown): unknown {
+  if (err instanceof ImapAuthError || err instanceof ImapLimitError) return err
+  if ((err as { authenticationFailed?: boolean })?.authenticationFailed) return new ImapAuthError({ cause: err })
+  if (isImapLimitResponse(err)) return new ImapLimitError({ cause: err })
+  return err
+}
+
 /** Gmail's IMAP message/thread id (decimal) to the API's id (hexadecimal) */
 export function apiIdFromImap(decimal: string): string {
   if (!/^\d+$/.test(decimal)) throw new Error(`Unexpected IMAP message id "${decimal}"; is this a Gmail account?`)
@@ -115,11 +137,13 @@ export async function importViaImap(ctx: SyncContext, source: ImapSource, stats:
     }).map(m => m.uid)
     plan.push({ ...folder, uids })
   }
+  ctx.signal?.throwIfAborted()
   stats.total = (stats.total ?? 0) + plan.reduce((n, f) => n + f.uids.length, 0)
   ctx.onProgress?.(stats)
 
   for (const folder of plan) {
     for (let i = 0; i < folder.uids.length; i += BATCH) {
+      ctx.signal?.throwIfAborted()
       await source.fetchRaw(folder.path, folder.uids.slice(i, i + BATCH), async (meta, raw) => {
         const labelIds = labelIdsFromImap(meta, folder.kind, labelsByName)
         const added = await ingestMessage(ctx.db, ctx.blobs, ctx.accountId, {
@@ -173,16 +197,25 @@ export class GmailImapSource implements ImapSource {
       await this.client.connect()
     }
     catch (err) {
-      const e = err as { authenticationFailed?: boolean, responseText?: string, message?: string }
-      if (e.authenticationFailed) {
-        throw new ImapAuthError({ cause: err })
-      }
+      const known = translate(err)
+      if (known !== err) throw known
+      const e = err as { responseText?: string, message?: string }
       throw new Error(`Could not connect to Gmail IMAP: ${e.responseText ?? e.message}`, { cause: err })
     }
   }
 
+  /** Runs an IMAP operation, translating Gmail's limit and login errors */
+  private async guard<T>(fn: () => Promise<T>): Promise<T> {
+    try {
+      return await fn()
+    }
+    catch (err) {
+      throw translate(err)
+    }
+  }
+
   async folders() {
-    const list = await this.client.list()
+    const list = await this.guard(() => this.client.list())
     const all = list.find(f => f.specialUse === '\\All')
     if (!all) throw new Error('Gmail\'s "All Mail" folder is not visible over IMAP; enable "Show in IMAP" for it in Gmail\'s settings (Labels)')
     const trash = list.find(f => f.specialUse === '\\Trash')
@@ -192,25 +225,30 @@ export class GmailImapSource implements ImapSource {
     ]
   }
 
-  async list(path: string) {
-    // EXAMINE: read-only, never changes flags or anything else
-    const mailbox = await this.client.mailboxOpen(path, { readOnly: true })
-    if (!mailbox.exists) return []
-    const out: ImapMessageMeta[] = []
-    for await (const msg of this.client.fetch('1:*', { uid: true, flags: true, labels: true, threadId: true, internalDate: true, size: true })) {
-      out.push(toMeta(msg))
-    }
-    return out
+  list(path: string) {
+    return this.guard(async () => {
+      // EXAMINE: read-only, never changes flags or anything else
+      const mailbox = await this.client.mailboxOpen(path, { readOnly: true })
+      if (!mailbox.exists) return []
+      const out: ImapMessageMeta[] = []
+      for await (const msg of this.client.fetch('1:*', { uid: true, flags: true, labels: true, threadId: true, internalDate: true, size: true })) {
+        out.push(toMeta(msg))
+      }
+      return out
+    })
   }
 
   async fetchRaw(path: string, uids: number[], onMessage: (meta: ImapMessageMeta, raw: Buffer) => Promise<void>) {
     if (!uids.length) return
-    if (!this.client.mailbox || this.client.mailbox.path !== path) await this.client.mailboxOpen(path, { readOnly: true })
     // Collect first: no other IMAP commands may run while a fetch is being iterated
-    const batch: { meta: ImapMessageMeta, raw: Buffer }[] = []
-    for await (const msg of this.client.fetch(uids.join(','), { uid: true, flags: true, labels: true, threadId: true, internalDate: true, size: true, source: true }, { uid: true })) {
-      if (msg.source) batch.push({ meta: toMeta(msg), raw: msg.source })
-    }
+    const batch = await this.guard(async () => {
+      if (!this.client.mailbox || this.client.mailbox.path !== path) await this.client.mailboxOpen(path, { readOnly: true })
+      const out: { meta: ImapMessageMeta, raw: Buffer }[] = []
+      for await (const msg of this.client.fetch(uids.join(','), { uid: true, flags: true, labels: true, threadId: true, internalDate: true, size: true, source: true }, { uid: true })) {
+        if (msg.source) out.push({ meta: toMeta(msg), raw: msg.source })
+      }
+      return out
+    })
     for (const { meta, raw } of batch) await onMessage(meta, raw)
   }
 

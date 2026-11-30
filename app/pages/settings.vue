@@ -27,20 +27,41 @@ async function onChanged() {
 // Result of the OAuth redirect flow
 onMounted(() => {
   const { added, error } = route.query
-  if (typeof added === 'string') {
-    toast.add({ title: 'Account added', description: `${added}: the first sync starts now.`, color: 'success' })
-    startFirstSync(added)
-  }
+  if (typeof added === 'string') offerFirstSync(added)
   if (typeof error === 'string') toast.add({ title: 'Adding the account failed', description: error, color: 'error' })
   if (added || error) router.replace({ query: {} })
 })
 
-async function startFirstSync(email: string) {
+// --- first download of a newly added account: fast import (IMAP) or regular sync (API) ---
+const firstSync = ref<{ id: number, email: string } | null>(null)
+const firstSyncOpen = ref(false)
+const importFor = ref<{ id: number, email: string } | null>(null)
+const importOpen = ref(false)
+
+async function offerFirstSync(email: string) {
   await refresh()
+  await refreshFolders()
   const account = accounts.value.find(a => a.email === email.toLowerCase())
-  if (account && !account.running) {
-    await $fetch(`/api/accounts/${account.id}/sync`, { method: 'POST', body: { mode: 'auto' } }).catch(() => {})
+  if (!account) return
+  if (account.initialSyncDone) {
+    toast.add({ title: 'Access renewed', description: account.email, color: 'success' })
+    return
   }
+  firstSync.value = { id: account.id, email: account.email }
+  firstSyncOpen.value = true
+}
+
+function chooseFastImport() {
+  importFor.value = firstSync.value
+  firstSyncOpen.value = false
+  importOpen.value = true
+}
+
+async function chooseRegularSync() {
+  firstSyncOpen.value = false
+  if (!firstSync.value) return
+  await $fetch(`/api/accounts/${firstSync.value.id}/sync`, { method: 'POST', body: { mode: 'auto' } })
+    .catch(err => toast.add({ title: 'Could not start sync', description: errorMessage(err), color: 'error' }))
   await refresh()
 }
 
@@ -70,9 +91,7 @@ async function addAccount() {
 }
 
 async function onPasted(email: string) {
-  toast.add({ title: 'Account added', description: `${email}: the first sync starts now.`, color: 'success' })
-  await startFirstSync(email)
-  await refreshFolders()
+  await offerFirstSync(email)
 }
 </script>
 
@@ -197,6 +216,60 @@ async function onPasted(email: string) {
       :url="paste.url"
       :redirect-uri="paste.redirectUri"
       @added="onPasted"
+    />
+
+    <UModal
+      v-model:open="firstSyncOpen"
+      title="Account added"
+      :description="firstSync?.email"
+    >
+      <template #body>
+        <div class="space-y-3 text-sm">
+          <p>How should the first download run?</p>
+          <button
+            type="button"
+            class="w-full text-left rounded-md border border-default p-3 hover:bg-elevated/60 cursor-pointer"
+            @click="chooseFastImport"
+          >
+            <span class="font-medium flex items-center gap-2">
+              <UIcon
+                name="i-lucide-zap"
+                class="text-primary"
+              />
+              Fast import (recommended)
+            </span>
+            <span class="block text-muted mt-1">
+              Over IMAP with an app password: thousands of messages in minutes.
+            </span>
+          </button>
+          <button
+            type="button"
+            class="w-full text-left rounded-md border border-default p-3 hover:bg-elevated/60 cursor-pointer"
+            @click="chooseRegularSync"
+          >
+            <span class="font-medium flex items-center gap-2">
+              <UIcon name="i-lucide-refresh-cw" />
+              Regular sync
+            </span>
+            <span class="block text-muted mt-1">
+              Through the read-only Gmail API, no app password needed. About 100 messages per minute.
+            </span>
+          </button>
+          <p class="text-xs text-muted">
+            If you choose neither, the background sync starts a regular sync within 15 minutes.
+          </p>
+        </div>
+      </template>
+    </UModal>
+
+    <ImapImportModal
+      v-if="importFor"
+      v-model:open="importOpen"
+      :account-id="importFor.id"
+      :email="importFor.email"
+      :has-app-password="false"
+      @started="onChanged"
+      @changed="onChanged"
     />
   </div>
 </template>

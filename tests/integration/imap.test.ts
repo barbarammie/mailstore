@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { accounts, syncRuns } from '../../server/db/schema'
-import { apiIdFromImap, ImapAuthError, importViaImap, labelIdsFromImap, type ImapFolderKind, type ImapMessageMeta, type ImapSource } from '../../server/sync/imap'
+import { apiIdFromImap, ImapAuthError, ImapLimitError, importViaImap, isImapLimitResponse, labelIdsFromImap, type ImapFolderKind, type ImapMessageMeta, type ImapSource } from '../../server/sync/imap'
 import { runSync } from '../../server/sync/runner'
 import type { FakeGmail } from '../fixtures/fake-provider'
 import { setup } from '../fixtures/setup'
@@ -147,6 +147,46 @@ describe('IMAP import', () => {
     expect(t.db.select().from(syncRuns).get()).toMatchObject({ status: 'ok', added: 4, error: expect.stringMatching(/rejected the stored app password/) })
     expect(t.db.select().from(accounts).get()!.imapPasswordEnc).toBeNull()
     expect(t.gmail.calls.getMessage).toBeGreaterThan(0)
+  })
+
+  it('recognises Gmail\'s limit responses', () => {
+    expect(isImapLimitResponse({ responseText: '[ALERT] Account exceeded command or bandwidth limits. (Failure)' })).toBe(true)
+    expect(isImapLimitResponse({ message: 'Too many simultaneous connections. (Failure)' })).toBe(true)
+    expect(isImapLimitResponse({ responseText: 'Invalid credentials (Failure)' })).toBe(false)
+  })
+
+  /** FakeImap that hits Gmail's daily limit after `after` messages */
+  function limitedImap(gmail: FakeGmail, after: number) {
+    const imap = new FakeImap(gmail)
+    const fetchRaw = imap.fetchRaw.bind(imap)
+    imap.fetchRaw = (path, uids, onMessage) => fetchRaw(path, uids, async (meta, raw) => {
+      if (imap.fetched > after) throw new ImapLimitError()
+      await onMessage(meta, raw)
+    })
+    return imap
+  }
+
+  it('a Fast import that hits the daily limit keeps what it got and says to continue tomorrow', async () => {
+    const t = mailbox()
+    await expect(runSync(t.deps, t.accountId, 'import', { imap: limitedImap(t.gmail, 2) })).rejects.toBeInstanceOf(ImapLimitError)
+    expect(t.db.select().from(syncRuns).get()).toMatchObject({ kind: 'import', status: 'error', error: expect.stringMatching(/daily IMAP download limit.*tomorrow/) })
+    expect(t.message('18c0000000000001')).toBeDefined()
+    expect(t.message('18c0000000000006')).toBeUndefined()
+
+    // The next import continues with what is missing
+    const imap = new FakeImap(t.gmail)
+    await runSync(t.deps, t.accountId, 'import', { imap })
+    expect(imap.fetched).toBe(2)
+    expect(t.gmail.calls.getMessage).toBe(0)
+  })
+
+  it('an automatic sync continues through the API when IMAP hits the limit', async () => {
+    const t = mailbox()
+    t.deps.imapFor = () => limitedImap(t.gmail, 2)
+    await runSync(t.deps, t.accountId, 'auto')
+    expect(t.db.select().from(syncRuns).get()).toMatchObject({ kind: 'initial', status: 'ok', added: 4, error: expect.stringMatching(/IMAP stopped.*continued through the API/) })
+    expect(t.gmail.calls.getMessage).toBe(2)
+    expect(t.message('18c0000000000006')).toBeDefined()
   })
 
   it('closes the connection when the import fails', async () => {

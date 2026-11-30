@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { accounts } from '../../../db/schema'
 import { encryptSecret } from '../../../services/crypto'
 import { GmailImapSource, ImapAuthError } from '../../../sync/imap'
-import { isRunning, runSync } from '../../../sync/runner'
+import { isRunning, logRunEnd, runSync, stopSync } from '../../../sync/runner'
 
 const body = z.object({
   // Google shows app passwords as four groups of four letters; spaces are optional.
@@ -24,8 +24,6 @@ export default defineEventHandler(async (event) => {
   const db = useDb()
   const account = db.select().from(accounts).where(eq(accounts.id, id)).get()
   if (!account) throw createError({ statusCode: 404, statusMessage: 'Account not found' })
-  if (isRunning(id)) throw createError({ statusCode: 409, statusMessage: 'A sync is running for this account; wait until it has finished' })
-
   const imap = appPassword ? new GmailImapSource(account.email, appPassword) : imapFor(account)
   if (!imap) throw createError({ statusCode: 400, statusMessage: 'No app password is stored for this account; enter one' })
   try {
@@ -40,13 +38,22 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 400, statusMessage: (err as Error).message })
   }
 
+  // A running (slower) sync gives way: stop it and wait until its requests in flight are done
+  if (isRunning(id)) {
+    stopSync(id)
+    const deadline = Date.now() + 60_000
+    while (isRunning(id) && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 250))
+    if (isRunning(id)) {
+      await imap.close().catch(() => {})
+      throw createError({ statusCode: 409, statusMessage: 'The running sync did not stop in time; try again in a moment' })
+    }
+  }
+
   if (appPassword && remember) {
     db.update(accounts).set({ imapPasswordEnc: encryptSecret(appPassword, useRuntimeConfig().secretKey) }).where(eq(accounts.id, id)).run()
   }
 
-  runSync(useSyncDeps(), id, 'import', { imap }).catch((err) => {
-    console.error(`[import] account ${id} failed:`, err instanceof Error ? err.message : err)
-  })
+  runSync(useSyncDeps(), id, 'import', { imap }).catch(err => logRunEnd('import', id, err))
   setResponseStatus(event, 202)
   return { started: true }
 })

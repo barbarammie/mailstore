@@ -6,7 +6,7 @@ export interface MailProvider {
   getProfile(): Promise<{ email: string, historyId: string }>
   listLabels(): Promise<RemoteLabel[]>
   /** All message ids (spam and trash included), optionally restricted to messages carrying a label */
-  listIds(opts?: { labelId?: string }): Promise<string[]>
+  listIds(opts?: { labelId?: string, signal?: AbortSignal }): Promise<string[]>
   /** Full raw message, or null when it no longer exists */
   getMessage(id: string): Promise<RemoteMessage | null>
   /** Current label ids only, or null when the message no longer exists */

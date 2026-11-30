@@ -16,6 +16,15 @@ export interface SyncContext {
   /** Parallel Gmail requests; ~10 stays well within the per-user quota */
   concurrency?: number
   onProgress?: (stats: SyncStats) => void
+  /** Aborted when the user stops the sync; checked before every request */
+  signal?: AbortSignal
+}
+
+/** Thrown (as the abort reason) when the user stops a running sync */
+export class SyncCancelledError extends Error {
+  constructor() {
+    super('Stopped')
+  }
 }
 
 export interface SyncStats {
@@ -59,6 +68,7 @@ function localIndex(ctx: SyncContext) {
 /** Fetches and stores messages by Gmail id; ids that vanished or are drafts/spam are skipped. */
 async function download(ctx: SyncContext, ids: string[], stats: SyncStats) {
   await mapLimit(ids, ctx.concurrency ?? 10, async (id) => {
+    ctx.signal?.throwIfAborted()
     const msg = await ctx.provider.getMessage(id)
     if (msg && !isSkipped(msg.labelIds)) {
       if (await ingestMessage(ctx.db, ctx.blobs, ctx.accountId, { ...msg, gmailId: msg.id }, now(ctx))) stats.added++
@@ -94,10 +104,10 @@ export async function reconcile(ctx: SyncContext, opts: ReconcileOptions, stats 
   await syncLabels(ctx)
 
   const [all, trash, spam, drafts] = await Promise.all([
-    ctx.provider.listIds(),
-    ctx.provider.listIds({ labelId: 'TRASH' }),
-    ctx.provider.listIds({ labelId: 'SPAM' }),
-    ctx.provider.listIds({ labelId: 'DRAFT' }),
+    ctx.provider.listIds({ signal: ctx.signal }),
+    ctx.provider.listIds({ labelId: 'TRASH', signal: ctx.signal }),
+    ctx.provider.listIds({ labelId: 'SPAM', signal: ctx.signal }),
+    ctx.provider.listIds({ labelId: 'DRAFT', signal: ctx.signal }),
   ])
   const allSet = new Set(all)
   const trashSet = new Set(trash)
@@ -112,6 +122,7 @@ export async function reconcile(ctx: SyncContext, opts: ReconcileOptions, stats 
   const skipped = new Set([...spam, ...drafts])
   const missing = opts.download ? all.filter(id => !local.has(id) && !skipped.has(id)) : []
   const relabel = opts.refreshLabels ? tracked.filter(r => allSet.has(r.gmailId)) : []
+  ctx.signal?.throwIfAborted()
   stats.total = tracked.length + missing.length + relabel.length
   ctx.onProgress?.(stats)
 
@@ -126,6 +137,7 @@ export async function reconcile(ctx: SyncContext, opts: ReconcileOptions, stats 
   ctx.onProgress?.(stats)
 
   await mapLimit(relabel, ctx.concurrency ?? 10, async (row) => {
+    ctx.signal?.throwIfAborted()
     const labelIds = await ctx.provider.getLabelIds(row.gmailId)
     if (labelIds) setLabels(ctx.db, row.id, labelIds)
     else count(stats, applyGmailStatus(ctx.db, row.id, 'gone', now(ctx)))

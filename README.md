@@ -67,6 +67,11 @@ on the account card downloads the mailbox over IMAP instead, which has no per-mi
 2. Create an app password at <https://myaccount.google.com/apppasswords>.
 3. Click **Fast import** and paste it.
 
+A large mailbox can hit Gmail's daily IMAP limit: the import then stops with a message saying
+so, keeps everything it downloaded, and a new **Fast import** the next day continues with what is
+missing. **Stop** on the account card ends any running sync or import (nothing is lost), and Fast
+import stops a running regular sync by itself.
+
 By default the app password is used for that import only and never stored; delete it in Google
 afterwards. Tick **Remember** to keep it (encrypted with `NUXT_SECRET_KEY`, like the Google
 token): the first sync, the weekly comparison and **Full sync** then download over IMAP too, and

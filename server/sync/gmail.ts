@@ -69,10 +69,12 @@ export class GmailProvider implements MailProvider {
     }))
   }
 
-  async listIds(opts: { labelId?: string } = {}): Promise<string[]> {
+  async listIds(opts: { labelId?: string, signal?: AbortSignal } = {}): Promise<string[]> {
     const ids: string[] = []
     let pageToken: string | undefined
     do {
+      // Large mailboxes need hundreds of pages: allow stopping between them
+      opts.signal?.throwIfAborted()
       const { data } = await this.call(COST.list, () => this.api.users.messages.list({
         userId: 'me',
         includeSpamTrash: true,

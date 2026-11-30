@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { messages, syncRuns } from '../../server/db/schema'
-import { incrementalSync, initialSync, reconcile } from '../../server/sync/engine'
-import { runSync, SyncBusyError } from '../../server/sync/runner'
+import { incrementalSync, initialSync, reconcile, SyncCancelledError } from '../../server/sync/engine'
+import { isRunning, runSync, stopSync, SyncBusyError } from '../../server/sync/runner'
 import { purge, restoreLocally } from '../../server/services/trash'
 import { setup } from '../fixtures/setup'
 
@@ -195,6 +195,29 @@ describe('runner', () => {
     const first = runSync(t.deps, t.accountId, 'auto')
     await expect(runSync(t.deps, t.accountId, 'auto')).rejects.toBeInstanceOf(SyncBusyError)
     await first
+  })
+
+  it('stops a running sync on request, keeps what was stored, and resumes later', async () => {
+    const t = setup()
+    for (let i = 0; i < 30; i++) t.gmail.add(`m${i}`)
+    const getMessage = t.gmail.getMessage.bind(t.gmail)
+    let fetched = 0
+    t.gmail.getMessage = async (id) => {
+      if (++fetched === 5) stopSync(t.accountId)
+      return getMessage(id)
+    }
+
+    await expect(runSync(t.deps, t.accountId, 'auto')).rejects.toBeInstanceOf(SyncCancelledError)
+    const run = t.db.select().from(syncRuns).get()!
+    expect(run).toMatchObject({ status: 'cancelled' })
+    const stored = t.db.select().from(messages).all().length
+    expect(stored).toBeGreaterThan(0)
+    expect(stored).toBeLessThan(30)
+    expect(isRunning(t.accountId)).toBe(false)
+    expect(stopSync(t.accountId)).toBe(false)
+
+    await runSync(t.deps, t.accountId, 'auto')
+    expect(t.db.select().from(messages).all()).toHaveLength(30)
   })
 
   it('records failures on the run and the account', async () => {

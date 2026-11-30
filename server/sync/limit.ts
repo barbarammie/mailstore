@@ -1,14 +1,25 @@
-/** Runs fn over items with at most `concurrency` in flight; results keep input order. */
+/**
+ * Runs fn over items with at most `concurrency` in flight; results keep input order.
+ * After the first error no new items are started, and it only rejects once the calls in
+ * flight have finished, so nothing keeps writing after the caller has moved on.
+ */
 export async function mapLimit<T, R>(items: readonly T[], concurrency: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
   const results = new Array<R>(items.length)
   let next = 0
+  let failure: { error: unknown } | undefined
   async function worker() {
-    while (next < items.length) {
+    while (!failure && next < items.length) {
       const i = next++
-      results[i] = await fn(items[i]!, i)
+      try {
+        results[i] = await fn(items[i]!, i)
+      }
+      catch (error) {
+        failure ??= { error }
+      }
     }
   }
   await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, worker))
+  if (failure) throw failure.error
   return results
 }
 

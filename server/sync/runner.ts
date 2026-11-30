@@ -2,7 +2,7 @@ import { and, desc, eq } from 'drizzle-orm'
 import type { Db } from '../db/client'
 import { accounts, syncRuns } from '../db/schema'
 import type { BlobStore } from '../services/blobs'
-import { emptyStats, incrementalSync, reconcile, type SyncContext, type SyncStats } from './engine'
+import { emptyStats, incrementalSync, reconcile, SyncCancelledError, type SyncContext, type SyncStats } from './engine'
 import { ImapAuthError, importViaImap, type ImapSource } from './imap'
 import { HistoryExpiredError, type MailProvider } from './provider'
 
@@ -28,9 +28,21 @@ export interface RunOptions {
 }
 
 const running = new Set<number>()
+const controllers = new Map<number, AbortController>()
 
 export function isRunning(accountId: number) {
   return running.has(accountId)
+}
+
+/**
+ * Stops the running sync of an account. It ends after the requests in flight; everything
+ * stored so far is kept, and the next run continues where this one stopped.
+ */
+export function stopSync(accountId: number): boolean {
+  const controller = controllers.get(accountId)
+  if (!controller || controller.signal.aborted) return false
+  controller.abort(new SyncCancelledError())
+  return true
 }
 
 export class SyncBusyError extends Error {
@@ -57,6 +69,8 @@ export async function runSync(deps: RunnerDeps, accountId: number, mode: SyncMod
     throw new SyncBusyError()
   }
   running.add(accountId)
+  const controller = new AbortController()
+  controllers.set(accountId, controller)
   const { db } = deps
   const clock = deps.now ?? Date.now
   let runId: number | undefined
@@ -89,7 +103,7 @@ export async function runSync(deps: RunnerDeps, accountId: number, mode: SyncMod
     }
 
     const stats = emptyStats()
-    const ctx: SyncContext = { db, blobs: deps.blobs, provider: deps.providerFor(account), accountId, now: clock, onProgress: writeProgress }
+    const ctx: SyncContext = { db, blobs: deps.blobs, provider: deps.providerFor(account), accountId, now: clock, onProgress: writeProgress, signal: controller.signal }
 
     // Connects the stored app password, if any; falls back to the API when that fails
     let notice: string | null = null
@@ -116,7 +130,16 @@ export async function runSync(deps: RunnerDeps, accountId: number, mode: SyncMod
     // IMAP download first (when available), then the API comparison that sets the cursor
     const compare = async (refreshLabels: boolean) => {
       if (imap) {
-        await importViaImap(ctx, imap, stats)
+        try {
+          await importViaImap(ctx, imap, stats)
+        }
+        catch (err) {
+          // A Fast import the user started reports the problem (e.g. Gmail's daily limit);
+          // an automatic run keeps what IMAP delivered and continues through the API
+          if (kind === 'import' || err instanceof SyncCancelledError) throw err
+          notice = `IMAP stopped (${(err as Error).message}); continued through the API`
+          console.warn(`[sync] ${account.email}: ${notice}`)
+        }
         await imap.close().catch(() => {})
         stats.processed = 0
       }
@@ -146,6 +169,11 @@ export async function runSync(deps: RunnerDeps, accountId: number, mode: SyncMod
     return stats
   }
   catch (err) {
+    if (err instanceof SyncCancelledError) {
+      // Not an error: everything stored so far is kept and the next run continues from there
+      if (runId) db.update(syncRuns).set({ status: 'cancelled', finishedAt: clock(), error: 'Stopped' }).where(eq(syncRuns.id, runId)).run()
+      throw err
+    }
     const message = err instanceof Error ? err.message : String(err)
     if (runId) db.update(syncRuns).set({ status: 'error', finishedAt: clock(), error: message }).where(eq(syncRuns.id, runId)).run()
     db.update(accounts).set({ lastError: message }).where(eq(accounts.id, accountId)).run()
@@ -153,8 +181,15 @@ export async function runSync(deps: RunnerDeps, accountId: number, mode: SyncMod
   }
   finally {
     running.delete(accountId)
+    controllers.delete(accountId)
     await imap?.close().catch(() => {})
   }
+}
+
+/** Logs how a background run ended badly: stopped by the user, or failed. */
+export function logRunEnd(label: string, accountId: number, err: unknown) {
+  if (err instanceof SyncCancelledError) console.info(`[${label}] account ${accountId} stopped`)
+  else console.error(`[${label}] account ${accountId} failed:`, err instanceof Error ? err.message : err)
 }
 
 /** Syncs every enabled account one after another; errors are recorded per account. */
@@ -166,7 +201,7 @@ export async function syncAll(deps: RunnerDeps) {
       await runSync(deps, id, 'auto')
     }
     catch (err) {
-      console.error(`[sync] account ${id} failed:`, err instanceof Error ? err.message : err)
+      logRunEnd('sync', id, err)
     }
   }
 }
