@@ -59,11 +59,16 @@ export async function runSync(deps: RunnerDeps, accountId: number, mode: SyncMod
     runId = db.insert(syncRuns).values({ accountId, kind, startedAt: clock() }).returning({ id: syncRuns.id }).get().id
     const id = runId
 
-    // Persist progress at most once a second so the UI can poll it
+    // Persist progress at most once a second so the UI can poll it, and log it once a minute
     let lastWrite = 0
+    let lastLog = clock()
     const writeProgress = (s: SyncStats, force = false) => {
       if (!force && clock() - lastWrite < 1000) return
       lastWrite = clock()
+      if (clock() - lastLog >= 60_000) {
+        lastLog = clock()
+        console.info(`[sync] ${account.email} ${kind}: ${s.processed}${s.total ? `/${s.total}` : ''} processed, ${s.added} new`)
+      }
       db.update(syncRuns).set({ kind, processed: s.processed, total: s.total, added: s.added, trashed: s.trashed, gone: s.gone, restored: s.restored })
         .where(eq(syncRuns.id, id)).run()
     }

@@ -49,7 +49,7 @@ export function oauthConfig(): OAuthConfig & { pasteMode: boolean } {
 
 export function providerFor(account: typeof accounts.$inferSelect) {
   const token = decryptSecret(account.refreshTokenEnc, useRuntimeConfig().secretKey)
-  return new GmailProvider(oauthConfig(), token)
+  return new GmailProvider(oauthConfig(), token, `account:${account.id}`)
 }
 
 export function useSyncDeps(): RunnerDeps {
