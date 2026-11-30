@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mailstore</title>
+  <link rel="icon" type="image/png" href="favicon.png">
+  <meta name="description" content="Self-hosted Gmail archive that keeps the mail you delete.">
+  <style>
+    :root { --bg: #ffffff; --fg: #1f2937; --muted: #6b7280; --accent: #0284c7; --border: #e5e7eb; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg: #0f172a; --fg: #e5e7eb; --muted: #94a3b8; --accent: #38bdf8; --border: #1e293b; }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
+    main { max-width: 42rem; margin: 0 auto; padding: 3rem 1rem; }
+    h1 { margin: 0 0 .25rem; font-size: 2rem; }
+    h2 { margin-top: 2rem; font-size: 1.2rem; }
+    .lead { color: var(--muted); margin-top: 0; }
+    a { color: var(--accent); }
+    ul { padding-left: 1.25rem; }
+    .logo { display: block; margin-bottom: 1rem; }
+    footer { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid var(--border); color: var(--muted); font-size: .9rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <img src="logo.png" alt="" width="96" height="96" class="logo">
+    <h1>Mailstore</h1>
+    <p class="lead">A self-hosted archive for Gmail that keeps the mail you delete.</p>
+
+    <p>
+      Mailstore copies every message from your Gmail account to storage that you run yourself,
+      for example a home server or a Raspberry Pi. You can search and read your archive, and
+      export it as standard <code>.eml</code> or <code>mbox</code> files.
+    </p>
+
+    <h2>What it does</h2>
+    <ul>
+      <li>Keeps a complete local copy of your Gmail, including attachments.</li>
+      <li>When you move mail to Gmail's trash, or Gmail deletes it for good, the archived copy moves to a local Trash instead of disappearing.</li>
+      <li>Syncs automatically in the background.</li>
+    </ul>
+
+    <h2>Your data</h2>
+    <p>
+      Mailstore only asks for <strong>read-only</strong> access to Gmail. It never changes or deletes anything
+      in your Gmail account, and your mail is never sent to the developer or to anyone else.
+      Read the <a href="privacy.html">privacy policy</a>.
+    </p>
+
+    <footer>
+      <a href="privacy.html">Privacy policy</a>
+    </footer>
+  </main>
+</body>
+</html>

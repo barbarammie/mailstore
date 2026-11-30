@@ -2,6 +2,10 @@
 useHead({
   titleTemplate: title => (title ? `${title} · Mailstore` : 'Mailstore'),
   htmlAttrs: { lang: 'en' },
+  link: [
+    { rel: 'icon', type: 'image/png', href: '/favicon.png' },
+    { rel: 'apple-touch-icon', href: '/apple-touch-icon.png' },
+  ],
 })
 </script>
 

@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy policy · Mailstore</title>
+  <link rel="icon" type="image/png" href="favicon.png">
+  <meta name="description" content="How Mailstore handles your Gmail data.">
+  <style>
+    :root { --bg: #ffffff; --fg: #1f2937; --muted: #6b7280; --accent: #0284c7; --border: #e5e7eb; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg: #0f172a; --fg: #e5e7eb; --muted: #94a3b8; --accent: #38bdf8; --border: #1e293b; }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
+    main { max-width: 42rem; margin: 0 auto; padding: 3rem 1rem; }
+    h1 { margin: 0 0 .25rem; font-size: 2rem; }
+    h2 { margin-top: 2rem; font-size: 1.2rem; }
+    .lead { color: var(--muted); margin-top: 0; }
+    a { color: var(--accent); }
+    ul { padding-left: 1.25rem; }
+    .logo { display: block; margin-bottom: 1rem; }
+    footer { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid var(--border); color: var(--muted); font-size: .9rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <a href="index.html"><img src="logo.png" alt="Mailstore" width="48" height="48" class="logo"></a>
+    <h1>Privacy policy</h1>
+    <p class="lead">Last updated: 30 November 2026</p>
+
+    <p>
+      Mailstore is a self-hosted application. Each installation is run by its own user, on their
+      own hardware. This policy explains what Mailstore does with the data it receives from your
+      Google account.
+    </p>
+
+    <h2>What Mailstore accesses</h2>
+    <p>
+      Mailstore requests one permission: read-only access to Gmail
+      (<code>https://www.googleapis.com/auth/gmail.readonly</code>). It uses it to read your messages,
+      labels and your Gmail address, and to see which messages were moved to Gmail's trash or deleted.
+    </p>
+
+    <h2>How the data is used</h2>
+    <ul>
+      <li>Messages are copied to storage on the server where you run Mailstore, so you can search, read and export them there.</li>
+      <li>Mailstore never sends, changes or deletes anything in your Gmail account.</li>
+      <li>The access token is stored encrypted on your own server.</li>
+    </ul>
+
+    <h2>Sharing</h2>
+    <p>
+      Your data is not sent to the developer of Mailstore or to any third party. There is no
+      analytics, advertising or tracking. Data only leaves your server when you export it yourself.
+    </p>
+
+    <h2>Google API Services User Data Policy</h2>
+    <p>
+      Mailstore's use and transfer of information received from Google APIs adheres to the
+      <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>,
+      including the Limited Use requirements.
+    </p>
+
+    <h2>Removing access and data</h2>
+    <ul>
+      <li>Revoke Mailstore's access at any time at <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.</li>
+      <li>Removing an account in Mailstore deletes its archive from your server. Deleting the Mailstore data folder removes everything.</li>
+    </ul>
+
+    <footer>
+      <a href="index.html">Mailstore home</a>
+    </footer>
+  </main>
+</body>
+</html>

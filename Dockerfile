@@ -1,5 +1,7 @@
 # syntax=docker/dockerfile:1
-# Multi-arch (linux/amd64, linux/arm64 for Raspberry Pi 4/5). better-sqlite3 ships prebuilt binaries for both.
+# Works on any host OS (the container is Linux), but an image is tied to the CPU it was built for:
+# build on the Raspberry Pi itself, or cross-build with `docker buildx build --platform linux/arm64 .`
+# Everything used here (Node base image, better-sqlite3 prebuilt binaries) exists for amd64 and arm64.
 
 FROM node:24-bookworm-slim AS build
 WORKDIR /app

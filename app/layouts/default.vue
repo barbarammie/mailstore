@@ -91,10 +91,11 @@ const footerItems = computed<NavigationMenuItem[]>(() => [
           to="/"
           class="flex items-center gap-2 px-1"
         >
-          <UIcon
-            name="i-lucide-archive"
-            class="size-5 shrink-0 text-primary"
-          />
+          <img
+            src="/logo.png"
+            alt=""
+            class="size-6 shrink-0"
+          >
           <span
             v-if="!collapsed"
             class="font-semibold"

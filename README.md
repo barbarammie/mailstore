@@ -33,15 +33,23 @@ More detail in [docs/sync.md](docs/sync.md).
 Gmail access needs your own OAuth client:
 
 1. In [Google Cloud Console](https://console.cloud.google.com/) create a project and enable the **Gmail API**.
-2. **Google Auth Platform › Branding / Audience**: user type *External*, add yourself as test user, then
-   **Publish app** (status *In production*). In *Testing* status Google expires refresh tokens after
-   7 days. An unverified app works fine for your own accounts; you click through a warning once.
-3. **Data access**: add the scope `https://www.googleapis.com/auth/gmail.readonly`.
-4. **Clients › Create client › Web application** and add the redirect URIs you need:
+2. **Google Auth Platform › Branding**: publishing requires a homepage and a privacy policy URL. This
+   repository publishes them from [docs/site](docs/site) with GitHub Pages (workflow
+   `.github/workflows/pages.yml`; set *Settings › Pages › Source* to *GitHub Actions*):
+   - Homepage: `https://<username>.github.io/mailstore/`
+   - Privacy policy: `https://<username>.github.io/mailstore/privacy.html`
+   - Authorised domain: `<username>.github.io`
+
+   Leave the logo empty: uploading one requires verification.
+3. **Audience**: user type *External*, then **Publish app** (status *In production*). In *Testing*
+   status Google expires refresh tokens after 7 days. An unverified app works fine for your own
+   accounts; you click through a warning once.
+4. **Data access**: add the scope `https://www.googleapis.com/auth/gmail.readonly`.
+5. **Clients › Create client › Web application** and add the redirect URIs you need:
    - `http://localhost:3000/api/auth/google/callback` for local development
    - `http://localhost/api/auth/google/callback` for the copy/paste flow (plain http on a LAN address, e.g. a Pi)
    - `https://mail.example.com/api/auth/google/callback` if you serve the app over HTTPS
-5. Put the client id and secret in `.env` (see [.env.example](.env.example)).
+6. Put the client id and secret in `.env` (see [.env.example](.env.example)).
 
 **Copy/paste sign-in:** Google only redirects to `https://` or `http://localhost`. When you open
 Mailstore on e.g. `http://192.168.1.20:3000`, Google sends you to `http://localhost/...` after
