@@ -37,6 +37,25 @@ async function restore() {
   }
 }
 
+async function moveToTrash() {
+  busy.value = true
+  try {
+    await $fetch(`/api/messages/${props.id}/trash`, { method: 'POST' })
+    toast.add({
+      title: 'Moved to Trash',
+      description: 'Under Trash › Removed by you. Gmail was not changed.',
+      actions: [{ label: 'Undo', color: 'neutral', variant: 'outline', onClick: () => { restore() } }],
+    })
+    emit('changed')
+  }
+  catch (err) {
+    toast.add({ title: 'Could not move to Trash', description: errorMessage(err), color: 'error' })
+  }
+  finally {
+    busy.value = false
+  }
+}
+
 async function purge() {
   busy.value = true
   try {
@@ -92,6 +111,19 @@ defineShortcuts({ escape: () => emit('close') })
               @click="confirmPurge = true"
             />
           </template>
+          <UTooltip
+            v-else-if="message"
+            text="Move to Trash (local only, Gmail is not changed)"
+          >
+            <UButton
+              icon="i-lucide-trash-2"
+              color="neutral"
+              variant="ghost"
+              :loading="busy"
+              aria-label="Move to Trash"
+              @click="moveToTrash"
+            />
+          </UTooltip>
           <UTooltip text="Download original (.eml)">
             <UButton
               icon="i-lucide-download"
@@ -125,7 +157,15 @@ defineShortcuts({ escape: () => emit('close') })
       />
       <template v-else-if="message">
         <UAlert
-          v-if="message.state === 'trashed'"
+          v-if="message.removedAt"
+          color="neutral"
+          variant="subtle"
+          icon="i-lucide-user-x"
+          title="Removed by you"
+          :description="`Moved to the Trash on ${fullDate(message.removedAt)}. Restore it, or delete it forever. Gmail was not changed.`"
+        />
+        <UAlert
+          v-else-if="message.state === 'trashed'"
           :color="message.gmailStatus === 'gone' ? 'error' : 'warning'"
           variant="subtle"
           :icon="message.gmailStatus === 'gone' ? 'i-lucide-archive-x' : 'i-lucide-trash'"

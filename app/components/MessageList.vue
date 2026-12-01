@@ -11,17 +11,24 @@ export interface ListItem {
   hasAttachments: boolean
   state: 'active' | 'trashed'
   gmailStatus: 'present' | 'trash' | 'gone'
+  removedAt: number | null
 }
 
 const props = defineProps<{
   items: ListItem[]
+  /** The message open in the reader */
   selectedId: number | null
+  /** Messages ticked for a bulk action */
+  checked: Set<number>
+  /** "All N matching" is selected: every row counts as ticked */
+  allChecked: boolean
   loading: boolean
   hasMore: boolean
 }>()
 
 const emit = defineEmits<{
   select: [id: number]
+  check: [id: number, range: boolean]
   more: []
 }>()
 
@@ -43,52 +50,81 @@ function move(delta: number) {
   if (next) emit('select', next.id)
 }
 
+const isChecked = (id: number) => props.allChecked || props.checked.has(id)
+
+function badge(item: ListItem) {
+  if (item.state !== 'trashed') return null
+  if (item.removedAt) return { label: 'Removed', color: 'neutral' as const }
+  return item.gmailStatus === 'gone'
+    ? { label: 'Gone from Gmail', color: 'error' as const }
+    : { label: 'Gmail trash', color: 'warning' as const }
+}
+
 defineShortcuts({
   arrowdown: () => move(1),
   arrowup: () => move(-1),
   j: () => move(1),
   k: () => move(-1),
+  // Tick or untick the open message
+  x: () => {
+    if (props.selectedId) emit('check', props.selectedId, false)
+  },
 })
 </script>
 
 <template>
   <div class="divide-y divide-default">
-    <button
+    <div
       v-for="item in items"
       ref="rows"
       :key="item.id"
-      type="button"
-      class="block w-full text-left px-4 py-3 border-l-2 transition-colors cursor-pointer"
+      class="flex border-l-2 transition-colors"
       :class="item.id === selectedId
         ? 'border-primary bg-primary/10'
-        : 'border-transparent hover:bg-elevated/60'"
-      @click="emit('select', item.id)"
+        : isChecked(item.id) ? 'border-transparent bg-elevated/70' : 'border-transparent hover:bg-elevated/60'"
     >
-      <div class="flex items-center gap-2 text-sm">
-        <span class="font-medium truncate flex-1 text-highlighted">{{ senderLabel(item.fromName, item.fromAddress) }}</span>
-        <UIcon
-          v-if="item.hasAttachments"
-          name="i-lucide-paperclip"
-          class="size-3.5 text-muted shrink-0"
+      <label
+        class="flex items-start pt-3.5 ps-3 pe-1 cursor-pointer"
+        @click.prevent="emit('check', item.id, $event.shiftKey)"
+      >
+        <UCheckbox
+          :model-value="isChecked(item.id)"
+          :aria-label="`Select ${item.subject || 'message'}`"
+          tabindex="-1"
+          class="pointer-events-none"
         />
-        <span class="text-xs text-muted shrink-0 tabular-nums">{{ listDate(item.date) }}</span>
-      </div>
-      <div class="flex items-center gap-2 mt-0.5">
-        <span class="text-sm truncate flex-1">{{ item.subject || '(no subject)' }}</span>
-        <UBadge
-          v-if="item.state === 'trashed'"
-          :color="item.gmailStatus === 'gone' ? 'error' : 'warning'"
-          variant="subtle"
-          size="sm"
-          class="shrink-0"
-        >
-          {{ item.gmailStatus === 'gone' ? 'Gone from Gmail' : 'Gmail trash' }}
-        </UBadge>
-      </div>
-      <p class="text-xs text-muted line-clamp-1 mt-0.5">
-        {{ item.snippet }}
-      </p>
-    </button>
+      </label>
+      <button
+        type="button"
+        class="block flex-1 min-w-0 text-left ps-2 pe-4 py-3 cursor-pointer"
+        @click="$event.shiftKey ? emit('check', item.id, true) : emit('select', item.id)"
+      >
+        <div class="flex items-center gap-2 text-sm">
+          <span class="font-medium truncate flex-1 text-highlighted">{{ senderLabel(item.fromName, item.fromAddress) }}</span>
+          <UIcon
+            v-if="item.hasAttachments"
+            name="i-lucide-paperclip"
+            class="size-3.5 text-muted shrink-0"
+          />
+          <span class="text-xs text-muted shrink-0 tabular-nums">{{ listDate(item.date) }}</span>
+        </div>
+        <div class="flex items-center gap-2 mt-0.5">
+          <span class="text-sm truncate flex-1">{{ item.subject || '(no subject)' }}</span>
+          <UBadge
+            v-if="badge(item)"
+            :color="badge(item)!.color"
+            variant="subtle"
+            size="sm"
+            class="shrink-0"
+          >
+            {{ badge(item)!.label }}
+          </UBadge>
+        </div>
+        <p class="text-xs text-muted line-clamp-1 mt-0.5">
+          {{ item.snippet }}
+        </p>
+      </button>
+    </div>
 
     <div
       ref="sentinel"

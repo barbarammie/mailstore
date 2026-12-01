@@ -60,12 +60,14 @@ export const messages = sqliteTable('messages', {
 
   /** What Gmail says: still there, in Gmail's Trash, or permanently gone */
   gmailStatus: text('gmail_status', { enum: GMAIL_STATUSES }).notNull().default('present'),
-  /** Local view, derived from gmailStatus and restoredAt (see server/services/trash.ts) */
+  /** Local view, derived from gmailStatus, restoredAt and removedAt (see server/services/trash.ts) */
   state: text('state', { enum: ['active', 'trashed'] }).notNull().default('active'),
   trashedAt: integer('trashed_at'),
   goneAt: integer('gone_at'),
   /** Set when restored locally; the message then stays active whatever Gmail does */
   restoredAt: integer('restored_at'),
+  /** Set when moved to the Trash locally ("Removed by you"); stays trashed whatever Gmail does */
+  removedAt: integer('removed_at'),
 
   firstSeenAt: integer('first_seen_at').notNull().default(now),
   updatedAt: integer('updated_at').notNull().default(now),

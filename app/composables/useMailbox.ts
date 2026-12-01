@@ -6,7 +6,7 @@ export interface MailboxView {
   account?: number
   folder: Folder
   label?: string
-  trash?: 'trash' | 'gone'
+  trash?: 'trash' | 'gone' | 'removed'
   q?: string
 }
 
@@ -23,7 +23,7 @@ export function useMailbox() {
       account: Number.isInteger(account) && account > 0 ? account : undefined,
       folder: folder === 'label' || folder === 'trash' ? folder : 'all',
       label: str(q.label),
-      trash: q.trash === 'trash' || q.trash === 'gone' ? q.trash : undefined,
+      trash: q.trash === 'trash' || q.trash === 'gone' || q.trash === 'removed' ? q.trash : undefined,
       q: str(q.q),
     }
   })

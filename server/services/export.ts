@@ -1,5 +1,7 @@
 import { Readable } from 'node:stream'
+import { desc, inArray } from 'drizzle-orm'
 import type { Db } from '../db/client'
+import { messages } from '../db/schema'
 import type { BlobStore } from './blobs'
 import { listMessages, type ListQuery } from './query'
 
@@ -41,6 +43,26 @@ export function mboxStream(db: Db, blobs: BlobStore, query: Omit<ListQuery, 'cur
       }
       cursor = page.nextCursor ?? undefined
     } while (cursor)
+  }
+  return Readable.from(generate())
+}
+
+/** Streams specific messages (a selection) as one mbox file, newest first. */
+export function mboxStreamForIds(db: Db, blobs: BlobStore, ids: number[]): Readable {
+  async function* generate() {
+    for (let i = 0; i < ids.length; i += 200) {
+      const rows = db.select({ id: messages.id, blobHash: messages.blobHash, fromAddress: messages.fromAddress, internalDate: messages.internalDate })
+        .from(messages).where(inArray(messages.id, ids.slice(i, i + 200)))
+        .orderBy(desc(messages.internalDate), desc(messages.id)).all()
+      for (const m of rows) {
+        try {
+          yield mboxEntry(blobs.get(m.blobHash), m.fromAddress, m.internalDate)
+        }
+        catch (err) {
+          console.error(`[export] message ${m.id} skipped:`, (err as Error).message)
+        }
+      }
+    }
   }
   return Readable.from(generate())
 }

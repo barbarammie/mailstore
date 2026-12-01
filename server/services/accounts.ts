@@ -15,8 +15,9 @@ export function listAccounts(db: Db, isRunning: (id: number) => boolean) {
   const counts = db.select({
     accountId: messages.accountId,
     active: sql<number>`sum(${messages.state} = 'active')`,
-    inGmailTrash: sql<number>`sum(${messages.state} = 'trashed' and ${messages.gmailStatus} = 'trash')`,
-    gone: sql<number>`sum(${messages.state} = 'trashed' and ${messages.gmailStatus} = 'gone')`,
+    inGmailTrash: sql<number>`sum(${messages.state} = 'trashed' and ${messages.gmailStatus} = 'trash' and ${messages.removedAt} is null)`,
+    gone: sql<number>`sum(${messages.state} = 'trashed' and ${messages.gmailStatus} = 'gone' and ${messages.removedAt} is null)`,
+    removed: sql<number>`sum(${messages.removedAt} is not null)`,
     size: sql<number>`sum(${messages.size})`,
   }).from(messages).groupBy(messages.accountId).all()
   const byAccount = new Map(counts.map(c => [c.accountId, c]))
@@ -33,7 +34,7 @@ export function listAccounts(db: Db, isRunning: (id: number) => boolean) {
       initialSyncDone: !!a.historyId,
       hasAppPassword: !!a.imapPasswordEnc,
       running: isRunning(a.id),
-      counts: { active: c?.active ?? 0, inGmailTrash: c?.inGmailTrash ?? 0, gone: c?.gone ?? 0, size: c?.size ?? 0 },
+      counts: { active: c?.active ?? 0, inGmailTrash: c?.inGmailTrash ?? 0, gone: c?.gone ?? 0, removed: c?.removed ?? 0, size: c?.size ?? 0 },
       lastRun: db.select().from(syncRuns).where(eq(syncRuns.accountId, a.id)).orderBy(desc(syncRuns.id)).limit(1).get() ?? null,
     }
   })

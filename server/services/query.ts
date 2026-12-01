@@ -1,6 +1,7 @@
 import { and, desc, eq, inArray, lt, or, sql, type SQL } from 'drizzle-orm'
 import type { Db } from '../db/client'
 import { accounts, attachments, labels, messageLabels, messages } from '../db/schema'
+import { trashKindWhere, type TrashKind } from './trash'
 
 export interface SearchFilters {
   text: string[]
@@ -74,7 +75,7 @@ export interface ListQuery {
   folder: 'all' | 'label' | 'trash'
   label?: string
   /** Trash sub-filter */
-  trash?: 'trash' | 'gone'
+  trash?: TrashKind
   q?: string
   /** Opaque keyset cursor from a previous page */
   cursor?: string
@@ -87,7 +88,7 @@ function whereFor(query: ListQuery): SQL | undefined {
   if (query.folder === 'label' && query.label) {
     where.push(sql`exists (select 1 from ${messageLabels} where ${messageLabels.messageId} = ${messages.id} and ${messageLabels.labelId} = ${query.label})`)
   }
-  if (query.folder === 'trash' && query.trash) where.push(eq(messages.gmailStatus, query.trash))
+  if (query.folder === 'trash' && query.trash) where.push(trashKindWhere(query.trash))
 
   if (query.q?.trim()) {
     const f = parseSearch(query.q)
@@ -108,6 +109,12 @@ function decodeCursor(cursor?: string): { date: number, id: number } | undefined
   if (!cursor) return undefined
   const [date, id] = cursor.split('_').map(Number)
   return Number.isFinite(date) && Number.isFinite(id) ? { date: date!, id: id! } : undefined
+}
+
+/** Ids of all messages matching a folder/search (for "select all N matching"), newest first */
+export function matchingIds(db: Db, query: Omit<ListQuery, 'cursor' | 'limit'>): number[] {
+  return db.select({ id: messages.id }).from(messages).where(whereFor(query))
+    .orderBy(desc(messages.internalDate), desc(messages.id)).all().map(r => r.id)
 }
 
 export function listMessages(db: Db, query: ListQuery) {
@@ -133,6 +140,7 @@ export function listMessages(db: Db, query: ListQuery) {
     gmailStatus: messages.gmailStatus,
     trashedAt: messages.trashedAt,
     goneAt: messages.goneAt,
+    removedAt: messages.removedAt,
     blobHash: messages.blobHash,
   }).from(messages).where(where).orderBy(desc(messages.internalDate), desc(messages.id)).limit(limit + 1).all()
 
@@ -183,8 +191,9 @@ export function folderTree(db: Db) {
   const totals = db.select({
     accountId: messages.accountId,
     active: sql<number>`sum(${messages.state} = 'active')`,
-    trash: sql<number>`sum(${messages.state} = 'trashed' and ${messages.gmailStatus} = 'trash')`,
-    gone: sql<number>`sum(${messages.state} = 'trashed' and ${messages.gmailStatus} = 'gone')`,
+    trash: sql<number>`sum(${messages.state} = 'trashed' and ${messages.gmailStatus} = 'trash' and ${messages.removedAt} is null)`,
+    gone: sql<number>`sum(${messages.state} = 'trashed' and ${messages.gmailStatus} = 'gone' and ${messages.removedAt} is null)`,
+    removed: sql<number>`sum(${messages.removedAt} is not null)`,
   }).from(messages).groupBy(messages.accountId).all()
   const totalOf = new Map(totals.map(t => [t.accountId, t]))
 
@@ -209,7 +218,7 @@ export function folderTree(db: Db) {
       accountId: a.id,
       email: a.email,
       total: t?.active ?? 0,
-      trash: { inGmailTrash: t?.trash ?? 0, gone: t?.gone ?? 0 },
+      trash: { inGmailTrash: t?.trash ?? 0, gone: t?.gone ?? 0, removed: t?.removed ?? 0 },
       system,
       categories,
       user,

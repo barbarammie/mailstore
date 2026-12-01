@@ -3,7 +3,7 @@ import { purge, trashedIds } from '../../services/trash'
 
 const body = z.object({
   accountId: z.number().int().positive().optional(),
-  status: z.enum(['trash', 'gone']).optional(),
+  status: z.enum(['trash', 'gone', 'removed']).optional(),
 })
 
 /** Empties the local Trash (optionally one account / one kind). Gmail is not changed. */

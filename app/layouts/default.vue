@@ -27,13 +27,15 @@ const SYSTEM_ICONS: Record<string, string> = {
 }
 
 /** Trash with its two sub-views, for one account or (account undefined) all accounts */
-function trashItem(account: number | undefined, inGmailTrash: number, gone: number): NavigationMenuItem {
+function trashItem(account: number | undefined, t: { inGmailTrash: number, gone: number, removed: number }): NavigationMenuItem {
+  const total = t.inGmailTrash + t.gone + t.removed
   return {
-    ...link('Trash', 'i-lucide-trash-2', { account, folder: 'trash' }, inGmailTrash + gone),
-    defaultOpen: inGmailTrash + gone > 0,
+    ...link('Trash', 'i-lucide-trash-2', { account, folder: 'trash' }, total),
+    defaultOpen: total > 0,
     children: [
-      link('In Gmail trash', 'i-lucide-trash', { account, folder: 'trash', trash: 'trash' }, inGmailTrash),
-      link('Gone from Gmail', 'i-lucide-archive-x', { account, folder: 'trash', trash: 'gone' }, gone),
+      link('In Gmail trash', 'i-lucide-trash', { account, folder: 'trash', trash: 'trash' }, t.inGmailTrash),
+      link('Gone from Gmail', 'i-lucide-archive-x', { account, folder: 'trash', trash: 'gone' }, t.gone),
+      link('Removed by you', 'i-lucide-user-x', { account, folder: 'trash', trash: 'removed' }, t.removed),
     ],
   }
 }
@@ -45,7 +47,7 @@ const combinedItems = computed<NavigationMenuItem[]>(() => {
   const sum = (f: (a: typeof list[number]) => number) => list.reduce((n, a) => n + f(a), 0)
   return [
     link('All mail', 'i-lucide-mails', { folder: 'all' }, sum(a => a.total)),
-    trashItem(undefined, sum(a => a.trash.inGmailTrash), sum(a => a.trash.gone)),
+    trashItem(undefined, { inGmailTrash: sum(a => a.trash.inGmailTrash), gone: sum(a => a.trash.gone), removed: sum(a => a.trash.removed) }),
   ]
 })
 
@@ -64,7 +66,7 @@ const accountItems = computed(() => (folders.value ?? []).map((a) => {
   for (const l of a.user) {
     items.push(link(l.name, 'i-lucide-tag', { account: a.accountId, folder: 'label', label: l.id }, l.count, l.color ? { ui: { linkLeadingIcon: 'text-(--label-color)' }, style: { '--label-color': l.color } } : {}))
   }
-  items.push(trashItem(a.accountId, a.trash.inGmailTrash, a.trash.gone))
+  items.push(trashItem(a.accountId, a.trash))
   return { email: a.email, accountId: a.accountId, items }
 }))
 

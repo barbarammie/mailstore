@@ -5,7 +5,7 @@ export const listQuerySchema = z.object({
   account: z.coerce.number().int().positive().optional(),
   folder: z.enum(['all', 'label', 'trash']).default('all'),
   label: z.string().max(200).optional(),
-  trash: z.enum(['trash', 'gone']).optional(),
+  trash: z.enum(['trash', 'gone', 'removed']).optional(),
   q: z.string().max(500).optional(),
   cursor: z.string().max(64).optional(),
   limit: z.coerce.number().int().min(1).max(500).optional(),
