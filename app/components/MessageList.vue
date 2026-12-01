@@ -37,10 +37,13 @@ useIntersectionObserver(sentinel, ([entry]) => {
   if (entry?.isIntersecting && props.hasMore && !props.loading) emit('more')
 }, { rootMargin: '400px' })
 
-const rows = useTemplateRef<HTMLElement[]>('rows')
+// Keep the open message visible (e.g. when moving with the arrow keys). Look the row up by id:
+// a v-for ref array does not follow the order of the items after the list was re-rendered
+// (e.g. switching between folders that share messages), which scrolled to the wrong row.
+const root = useTemplateRef<HTMLElement>('root')
 watch(() => props.selectedId, (id) => {
-  const index = props.items.findIndex(i => i.id === id)
-  rows.value?.[index]?.scrollIntoView({ block: 'nearest' })
+  if (id === null) return
+  root.value?.querySelector(`[data-message-id="${id}"]`)?.scrollIntoView({ block: 'nearest' })
 })
 
 function move(delta: number) {
@@ -73,11 +76,14 @@ defineShortcuts({
 </script>
 
 <template>
-  <div class="divide-y divide-default">
+  <div
+    ref="root"
+    class="divide-y divide-default"
+  >
     <div
       v-for="item in items"
-      ref="rows"
       :key="item.id"
+      :data-message-id="item.id"
       class="flex border-l-2 transition-colors"
       :class="item.id === selectedId
         ? 'border-primary bg-primary/10'
