@@ -3,15 +3,16 @@
 # build on the Raspberry Pi itself, or cross-build with `docker buildx build --platform linux/arm64 .`
 # Everything used here (Node base image, better-sqlite3 prebuilt binaries) exists for amd64 and arm64.
 
-FROM node:24-bookworm-slim AS build
+FROM node:26-bookworm-slim AS build
 WORKDIR /app
-RUN corepack enable
+# Node 25+ no longer ships corepack: install the pnpm version pinned in package.json ("packageManager")
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+RUN npm install -g "$(node -p "require('./package.json').packageManager")"
 RUN pnpm install --frozen-lockfile
 COPY . .
 RUN pnpm build
 
-FROM node:24-bookworm-slim AS runtime
+FROM node:26-bookworm-slim AS runtime
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \
     PORT=3000 \

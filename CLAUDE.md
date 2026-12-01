@@ -17,6 +17,8 @@ pnpm demo:seed [dir]         # fake mailbox in ./data-demo; run with NUXT_DATA_D
 docker compose up -d --build # production container, data in the /data volume
 ```
 
+CI (`.github/workflows/ci.yml`) runs `pnpm lint`, `pnpm typecheck`, `pnpm test` and `pnpm build` on every pull request and push to main, plus a `docker build` of the image (amd64, not pushed); keep them passing. The image uses Node 26, which no longer ships corepack, so the Dockerfile installs pnpm with npm.
+
 ## Architecture
 
 **Layers.** `server/api/*` are thin h3 handlers. Logic lives in `server/services/*` and `server/sync/*`, which are plain TypeScript with relative imports and take a `Db` (and `BlobStore`) as arguments, so tests run in bare Node without booting Nuxt. Process-wide singletons and Nitro-dependent wiring (`useDb`, `useBlobs`, `useSyncDeps`, `providerFor`, `imapFor`, `oauthConfig`) live in `server/utils/` and are only used by handlers and plugins. The UI is a client-only SPA (`ssr: false`); the mailbox view state (account/folder/label/trash/search/open message) lives in the URL query (`app/composables/useMailbox.ts`).

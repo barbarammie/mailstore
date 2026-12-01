@@ -37,7 +37,7 @@
     "@nuxt/eslint": "^1.17.0",
     "@types/better-sqlite3": "^9.6.0",
     "@types/mailparser": "^3.9.0",
-    "@types/node": "^24.19.4",
+    "@types/node": "^26.6.11",
     "drizzle-kit": "^0.31.11",
     "eslint": "^9.39.5",
     "tsx": "^4.23.15",
